@@ -27,3 +27,12 @@ Thumbs.db
 # Python
 __pycache__/
 *.pyc
+
+# Personal task list
+TASKS.md
+
+# Photos of the hardware on hand (personal reference, large files)
+Alpine HW/
+
+# Claude Code local settings (personal permissions)
+.claude/settings.local.json
