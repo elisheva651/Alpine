@@ -102,6 +102,7 @@ th { color: var(--muted); font-weight: 600; border-top: 0; }
         <label><input type="checkbox" id="optFix" checked> GPS has a fix</label>
         <label><input type="checkbox" id="optCal"> Compass calibrated</label>
         <label><input type="checkbox" id="optDist"> Compass reading off (lasting disturbance)</label>
+        <label><input type="checkbox" id="optStill"> Hiker is standing still (a stop)</label>
       </div>
       <div class="row" style="margin-top:8px">
         <label>Battery <select id="optBatt"><option value="full">Full</option><option value="low">Low (3.5 V)</option><option value="empty">Empty (3.4 V)</option></select></label>
@@ -142,16 +143,23 @@ const CONFIG = {
   peekMs: 5000,          // woken from screen off: back off after this without a second press (B-7)
   stuckMs: 10000,        // a button held longer is ignored until released (B-7)
   calMs: 8000,           // simulated time to turn the device through every direction (real: about 20-30 s)
-  disturbMs: 6000,       // compass reading off this long before recalibration is offered (real value set in testing)
+  gapMs: 10000,          // recording: a GPS loss longer than this starts a new part, drawn dashed (B-21). Real: about 1 min.
+  disturbMs: 6000,      // compass reading off this long before recalibration is offered (real value set in testing)
   screens: ['Dashboard', 'Map', 'Track', 'Settings'],
 };
+
+// Time zone: UTC-12 to UTC+14 in 15-minute steps (B-16)
+const TZ = [];
+for (let m = -720; m <= 840; m += 15) { const a = Math.abs(m), h = Math.floor(a / 60), mm = a % 60; TZ.push({ min: m, label: 'UTC' + (m < 0 ? '−' : '+') + h + (mm ? ':' + String(mm).padStart(2, '0') : '') }); }
+const TZ_DEFAULT = TZ.findIndex(z => z.min === 120);   // UTC+2, Alpine summer time
+const localNow = () => new Date(Date.now() + TZ[S.settings.tz].min * 60000).toISOString();   // local time from UTC and the setting
 
 const SETTINGS = [
   { key: 'brightness', label: 'Brightness', values: ['1', '2', '3', '4', '5'] },
   { key: 'timeout', label: 'Screen timeout', values: ['15 s', '30 s', '60 s', 'Never'], ms: [15000, 30000, 60000, 0] },
   { key: 'sleepAfter', label: 'Deep sleep after', values: ['2 min', '5 min', '15 min'], ms: [120000, 300000, 900000] },
   { key: 'units', label: 'Units', values: ['Metric', 'Imperial'] },
-  { key: 'gpsRate', label: 'GPS update rate', values: ['1 Hz', '0.5 Hz', '0.2 Hz'] },
+  { key: 'tz', label: 'Time zone', values: TZ.map(z => z.label) },
   { key: 'logInt', label: 'Logging interval', values: ['1 s', '5 s', '10 s'] },
   { key: 'plan', label: 'Active plan', values: ['Tour du Mont Blanc', 'Haute Route', 'Test plan'] },
   { key: 'touch', label: 'Touch', values: ['On', 'Off'] },
@@ -195,6 +203,21 @@ function rules() {
     ['USB from a computer', 'SD card appears as a USB drive; "USB connected" screen. Recording stops (proposal).', 'Proposal (B-32)', 'prop'],
     ['USB from a wall charger', 'Normal use while charging; "USB" shown instead of the battery level.', 'Proposal (B-31)', 'prop'],
     ['No GPS fix', 'Last position greyed with its age, hollow marker, speed unavailable', 'Decided (B-44)', 'dec'],
+    ['Altitude after a long break', 'Weather correction older than about 3 h: altitude greyed with "~" until the first good GPS fix, then it jumps to the corrected value. Here: after every power off.', 'Decided (B-15)', 'dec'],
+    ['Altitude, never corrected', '"—" until the first good GPS fix (try "Fresh product")', 'Decided (B-15)', 'dec'],
+    ['Time', 'Local time from the Time zone setting (UTC−12 to UTC+14 in 15-min steps, default UTC+2). Summer time is changed by hand. Unavailable until GPS has set the clock once.', 'Decided (B-16)', 'dec'],
+    ['Track file', 'One file per day, named by the local date; times inside stay in UTC (see the event log when recording starts)', 'Decided (B-16)', 'dec'],
+    ['Recording again on the same day', 'Continues the same file as a new part; the track shows a gap and the figures continue. Midnight does not cut a running recording.', 'Decided (B-20)', 'dec'],
+    ['Dashboard: Right, or touch the speed', 'Speed switches from current (white) to average (coloured, "AVG SPEED"), counted from that moment and only while moving. Again: back to current speed. Deep sleep or power off ends it.', 'Decided (B-22)', 'dec'],
+    ['Track figures', 'Distance, Elapsed (all recording time), Moving (only while walking), Ascent, Descent. No average speed. Distance is added only while moving. Try "Hiker is standing still".', 'Decided (B-22)', 'dec'],
+    ['GPS update rate', 'No setting: the device chooses it. The logging interval (1 / 5 / 10 s) is the one setting.', 'Decided (B-24)', 'dec'],
+    ['Map: plan contents', 'One or more route lines, all drawn the same (here the main route and a side trip to a summit). Named points with one marker style; names cut to about 12 letters.', 'Decided (B-27)', 'dec'],
+    ['Map direction', 'Always north-up; the map never turns. The arrow shows which way the hiker faces.', 'Decided (B-26)', 'dec'],
+    ['Map: lines', "Planned route magenta and dashed; today's walked track black and solid; a stretch without a GPS fix grey and dashed. Every line, the marker and the arrow have a thin white edge, so they stand out on any map, including screenshots that already carry red and blue trails. The track stays after recording stops.", 'Decided (B-23, B-50)', 'dec'],
+    ['Recording without a GPS fix', 'No points written; "No GPS fix: track paused". Short loss: the line continues. Long loss (about 1 min; 10 s here): new part in the file, drawn as a grey dashed line; distance counts the straight line.', 'Decided (B-21)', 'dec'],
+    ['Language', 'English only', 'Decided (B-19)', 'dec'],
+    ['Units', 'One setting changes every value. Metric: m, km, km/h, °C, hPa. Imperial: ft, mi, mph, °F, inHg.', 'Decided (B-18)', 'dec'],
+    ['Position format', 'Decimal degrees, five decimal places (about 1 m)', 'Decided (B-17)', 'dec'],
     ['Left + Right together', 'Sleep now: deep sleep at once. While recording: screen off only.', 'Decided (B-9)', 'dec'],
     ['Deep sleep after', 'Setting: 2 / 5 / 15 min, default 5 min. Never while recording.', 'Decided (B-9)', 'dec'],
   ];
@@ -215,7 +238,16 @@ function routeAt(d) {
   const a = ROUTE[i - 1], b = ROUTE[i], f = (d - CUM[i - 1]) / ((CUM[i] - CUM[i - 1]) || 1);
   return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, dir: Math.atan2(b.x - a.x, -(b.y - a.y)), alt: 1650 + 900 * (d / RLEN) + 15 * Math.sin(d / 40) };
 }
-const HILLS = [[300, 300, 220, 1], [600, 520, 180, 2], [180, 620, 140, 3], [620, 160, 160, 4]].map(([cx, cy, rmax, seed]) => {
+// B-27: a plan can hold more than one route line (here a side trip to a summit) and named points
+const SIDE = [ROUTE[46], { x: 340, y: 300 }, { x: 302, y: 296 }];
+const POINTS = [
+  { ...ROUTE[10], name: 'Spring' },
+  { ...ROUTE[30], name: 'Rifugio Bonatti' },
+  { x: 302, y: 296, name: 'Tête Noire' },
+  { ...ROUTE[62], name: 'Turn left after the bridge' },
+];
+const shortName = n => n.length > 12 ? n.slice(0, 11) + '…' : n;   // names are cut to about 12 letters
+const HILLS =[[300, 300, 220, 1], [600, 520, 180, 2], [180, 620, 140, 3], [620, 160, 160, 4]].map(([cx, cy, rmax, seed]) => {
   const rings = [];
   for (let r = 30; r <= rmax; r += 24) {
     const pts = [];
@@ -228,21 +260,25 @@ const HILLS = [[300, 300, 220, 1], [600, 520, 180, 2], [180, 620, 140, 3], [620,
 // ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
-const opt = { fix: true, dist: false, batt: 'full', usb: 'none' };   // the outside world, set in the options panel
+const opt = { fix: true, dist: false, still: false, batt: 'full', usb: 'none' };   // the outside world, set in the options panel
 // The device as it leaves the factory. The page starts with it just turned on.
 function factoryState() {
   return {
     power: 'on',            // on | dim | screenoff | sleep | poweroff
     screen: 0, sub: null,
     lastFix: null, fixSinceWake: true, searchUntil: 0,
-    recording: false, recStart: 0, track: [], dist: 0, asc: 0, desc: 0, lastRecPoint: 0, movingMs: 0,
+    recording: false, recStart: 0, trackDay: null, seg: 0, lostAt: 0, elapsedMs: 0,
+    avg: null,              // dashboard speed averaging: null, or { sum, ms } since it was turned on (proposal B-22)
+    track: [], dist: 0, asc: 0, desc: 0, lastRecPoint: 0, movingMs: 0,
     following: true, view: { x: 0, y: 0 },
     confirm: null, hint: null, toast: null,
     touch: true, settingsIdx: 0,
     compassCal: false, calStart: 0, calDone: false,
     calPrompt: 'first',     // false | 'first' (never calibrated) | 'recal' (reading off for a while), B-13
     calSuspect: false, distSince: 0, recalOffered: false,
-    settings: { brightness: 3, timeout: 1, sleepAfter: 1, units: 0, gpsRate: 0, logInt: 0, plan: 0 },
+    settings: { brightness: 3, timeout: 1, sleepAfter: 1, units: 0, tz: TZ_DEFAULT, logInt: 0, plan: 0 },
+    altCorr: 'ok',          // weather correction of the altitude: ok | old (over about 3 h) | never (B-15)
+    timeSet: true,          // GPS has set the device clock at least once (B-16)
     lastInput: performance.now(),
     peekUntil: 0,           // woken from screen off: goes off again at this time unless another press comes
   };
@@ -271,19 +307,34 @@ const fmtDist = m => imperial() ? (m / 1609.34).toFixed(2) + ' mi' : (m / 1000).
 const fmtSpeed = kmh => imperial() ? (kmh / 1.609).toFixed(1) + ' mph' : kmh.toFixed(1) + ' km/h';
 const latlon = p => ({ lat: 45.9 - p.y * 0.000045, lon: 6.8 + p.x * 0.000065 });
 const cardinal = deg => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8];
+const curSpeed = now => opt.still ? 0 : 3.2 + 0.6 * Math.sin(now / 5000);   // simulated GPS speed, km/h
 function hasFix(now) { return opt.fix && now >= S.searchUntil && S.power !== 'sleep' && S.power !== 'poweroff'; }
 
 // ---------------------------------------------------------------------------
 // Actions
 // ---------------------------------------------------------------------------
 function startRecording() {
-  S.recording = true; S.recStart = performance.now(); S.track = []; S.dist = 0; S.asc = 0; S.desc = 0; S.movingMs = 0; S.lastRecPoint = 0;
-  toast('Recording started'); log('Recording started');
+  // B-20: same local date = same file, new part (GPX track segment); the figures continue for the day
+  const day = localNow().slice(0, 10), sameDay = S.trackDay === day;
+  if (sameDay) S.seg++;
+  else { S.track = []; S.dist = 0; S.asc = 0; S.desc = 0; S.movingMs = 0; S.elapsedMs = 0; S.seg = 0; S.trackDay = day; }
+  S.recording = true; S.recStart = performance.now(); S.lastRecPoint = 0; S.lostAt = 0;
+  toast('Recording started');
+  log(sameDay ? 'Recording started: continues file ' + day + '.gpx as a new part; the figures continue'
+              : 'Recording started: new file ' + day + '.gpx (local date, ' + TZ[S.settings.tz].label + '); times inside in UTC');
 }
 function stopRecording(reason) {
   S.recording = false; S.confirm = null;
   toast('Recording stopped'); log('Recording stopped, file closed' + (reason ? ' (' + reason + ')' : ''));
 }
+// Proposal B-22: the dashboard speed switches between current and average-since-now
+function toggleAvg() {
+  if (S.avg) {
+    log('Speed averaging off' + (S.avg.ms > 1000 ? ': average was ' + fmtSpeed(S.avg.sum / S.avg.ms) + ' over ' + hms(S.avg.ms) + ' of moving' : '') + '. Showing current speed');
+    S.avg = null; toast('Current speed');
+  } else { S.avg = { sum: 0, ms: 0 }; toast('Averaging speed'); log('Speed averaging on: average from now, only while moving'); }
+}
+function endAvg(why) { if (S.avg) { S.avg = null; log('Speed averaging ended (' + why + ')'); } }
 // Action of a Select hold released between 1 and 3 s. Only the map has one.
 function currentAction() {
   if (S.confirm || S.sub) return null;
@@ -336,6 +387,7 @@ function direction(btn) {
     }
     return;
   }
+  if (name === 'Dashboard' && btn === 'right') { toggleAvg(); return; }
   log(btn + ': no effect on ' + name);
 }
 function openSub(name) {
@@ -351,13 +403,13 @@ function setCompassCal(on) { S.compassCal = on; document.getElementById('optCal'
 function setDisturbed(on) { opt.dist = on; document.getElementById('optDist').checked = on; }
 function batteryEmpty() {
   if (S.recording) stopRecording('battery empty');
-  S.confirm = null; S.hint = null; S.sub = null; S.calPrompt = false;
+  S.confirm = null; S.hint = null; S.sub = null; S.calPrompt = false; endAvg('battery empty');
   S.power = 'poweroff'; log('Battery at 3.4 V: track file closed, powered off');
 }
 function freshProduct() {
   Object.keys(pending).forEach(b => { clearTimeout(pending[b]); delete pending[b]; });
   clearTimeout(sel.hintT); clearTimeout(sel.offT); if (wakeT) { clearTimeout(wakeT); wakeT = null; }
-  Object.assign(S, factoryState(), { power: 'poweroff', calPrompt: false, fixSinceWake: false });
+  Object.assign(S, factoryState(), { power: 'poweroff', calPrompt: false, fixSinceWake: false, altCorr: 'never', timeSet: false });
   opt.batt = 'full'; opt.usb = 'none';
   document.getElementById('optBatt').value = 'full'; document.getElementById('optUsb').value = 'none';
   setCompassCal(false); setDisturbed(false);
@@ -367,12 +419,12 @@ function setTouch(on) { S.touch = on; toast(on ? 'Touch on' : 'Touch off'); log(
 function powerOff() {
   if (S.sub === 'compassCal' && !S.calDone) log('Calibration interrupted: nothing saved');
   if (S.recording) stopRecording('powered off');
-  S.confirm = null; S.hint = null; S.sub = null;
+  S.confirm = null; S.hint = null; S.sub = null; endAvg('powered off');
   S.power = 'poweroff'; log('Powered off: GPS, display and SD card have no power');
 }
 function deepSleep(why) {
   if (S.recording) { log('No deep sleep: recording keeps the device awake (GPS on)'); return; }
-  S.confirm = null; S.hint = null; S.power = 'sleep'; log('Deep sleep (' + why + '), GPS off');
+  S.confirm = null; S.hint = null; endAvg('deep sleep turns the GPS off'); S.power = 'sleep'; log('Deep sleep (' + why + '), GPS off');
 }
 function wake() {
   const from = S.power, now = performance.now();
@@ -383,6 +435,8 @@ function wake() {
     S.recalOffered = false;   // a lasting disturbance is offered again after each wake
     S.searchUntil = now + (from === 'poweroff' ? CONFIG.coldSearchMs : CONFIG.searchingMs);
     log('Woke from ' + (from === 'sleep' ? 'deep sleep' : 'power off') + ': Dashboard, GPS searching');
+    // Simulated: every power off counts as a long break (real limit: about 3 h since the last correction)
+    if (from === 'poweroff' && S.altCorr === 'ok') { S.altCorr = 'old'; log('Altitude correction is old: altitude shown greyed with "~" until the first good fix'); }
   } else if (from === 'screenoff') {
     S.peekUntil = now + CONFIG.peekMs;
     log('Screen on, ' + CONFIG.screens[S.screen] + '. Press again within 5 s to keep it on');
@@ -491,13 +545,15 @@ canvas.addEventListener('pointerdown', e => {
   const x = Math.round((e.clientX - r.left) / r.width * 240), y = Math.round((e.clientY - r.top) / r.height * 320);
   if (S.power !== 'on') { log('Touch at ' + x + ',' + y + ': ignored, touch never wakes the device'); return; }
   if (!S.touch) { log('Touch at ' + x + ',' + y + ': ignored, touch is off'); return; }
-  log('Touch at ' + x + ',' + y + ': gestures not defined yet (product.md question 8)');
+  if (CONFIG.screens[S.screen] === 'Dashboard' && !S.sub && !S.calPrompt && !S.confirm && opt.usb !== 'computer' && x >= 120 && y >= 128 && y <= 178) { log('Touch on the speed'); toggleAvg(); return; }
+  log('Touch at ' + x + ',' + y + ': no gesture defined here yet (product.md question 8)');
 });
 
 // Options panel
 document.getElementById('optCal').addEventListener('change', e => { setCompassCal(e.target.checked); log(S.compassCal ? 'Compass marked calibrated' : 'Compass calibration cleared: prompt at the next wake'); });
 document.getElementById('optFix').addEventListener('change', e => { opt.fix = e.target.checked; log(opt.fix ? 'GPS fix restored' : 'GPS fix lost'); });
 document.getElementById('optDist').addEventListener('change', e => { opt.dist = e.target.checked; log(opt.dist ? 'Compass reading off (for example the device was magnetised)' : 'Compass reading normal again'); });
+document.getElementById('optStill').addEventListener('change', e => { opt.still = e.target.checked; log(opt.still ? 'Hiker stops: speed 0, moving time and distance stand still' : 'Hiker walks again'); });
 document.getElementById('optBatt').addEventListener('change', e => {
   opt.batt = e.target.value;
   if (opt.batt === 'full') { log('Battery full'); return; }
@@ -537,23 +593,32 @@ function renderRules() {
 let lastT = performance.now();
 function tick(now) {
   const dt = Math.min(200, now - lastT); lastT = now;
-  S.walk += WALK_PX_S * dt / 1000;
+  if (!opt.still) S.walk += WALK_PX_S * dt / 1000;
   const r = routeAt(S.walk), off = 6 * Math.sin(S.walk / 25);
   S.pos = { x: r.x + off * Math.cos(r.dir), y: r.y + off * Math.sin(r.dir), alt: r.alt };
   S.heading = ((r.dir * 180 / Math.PI) + 8 * Math.sin(now / 1700) + 360) % 360;
   const fix = hasFix(now);
-  if (fix) { S.lastFix = { ...S.pos, t: now }; S.fixSinceWake = true; }
+  if (fix) {
+    S.lastFix = { ...S.pos, t: now }; S.fixSinceWake = true; S.timeSet = true;
+    if (S.altCorr !== 'ok') { log('First good GPS fix: altitude ' + (S.altCorr === 'never' ? 'corrected for the first time' : 'jumped to the corrected value')); S.altCorr = 'ok'; }
+  }
 
+  if (S.avg && fix && !opt.still) { S.avg.sum += curSpeed(now) * dt; S.avg.ms += dt; }
   if (S.recording) {
-    S.movingMs += dt;
+    S.elapsedMs += dt; if (!opt.still) S.movingMs += dt;
     const interval = [1000, 5000, 10000][S.settings.logInt];
+    // B-21: no point without a fix; a long loss is joined by a dashed "not measured" line
+    if (!fix && !S.lostAt && S.track.length && S.track[S.track.length - 1].seg === S.seg) { S.lostAt = now; log('Recording: GPS fix lost, no points written (track paused)'); }
     if (fix && now - S.lastRecPoint >= interval) {
       const prev = S.track[S.track.length - 1];
-      if (prev) {
+      const gap = !!S.lostAt && now - S.lostAt > CONFIG.gapMs;
+      if (S.lostAt) log(gap ? 'Recording: fix back after a long loss. New part in the file; the stretch is drawn grey and dashed, distance counts the straight line' : 'Recording: fix back after a short loss, the line continues');
+      S.lostAt = 0;
+      if (prev && prev.seg === S.seg) {
         S.dist += Math.hypot(S.pos.x - prev.x, S.pos.y - prev.y) * M_PER_PX;
         const da = S.pos.alt - prev.alt; if (da > 0) S.asc += da; else S.desc -= da;
       }
-      S.track.push({ x: S.pos.x, y: S.pos.y, alt: S.pos.alt });
+      S.track.push({ x: S.pos.x, y: S.pos.y, alt: S.pos.alt, seg: S.seg, gap });
       S.lastRecPoint = now;
     }
   }
@@ -657,15 +722,19 @@ function drawDashboard(now, fix) {
   const p = fix ? S.pos : S.lastFix;
   const searching = !fix && opt.fix && now < S.searchUntil;
   text('ALTITUDE', 12, 42, 10, C.mute, 'left', 600);
-  text(fmtAlt(S.pos.alt), 12, 74, 30, C.ink, 'left', 700);
+  // B-15: old correction = greyed with "~" (drawn 35 m off here, to show the jump at the first fix); never corrected = "—"
+  const altText = S.altCorr === 'never' ? '—' : S.altCorr === 'old' ? '~' + fmtAlt(S.pos.alt + 35) : fmtAlt(S.pos.alt);
+  text(altText, 12, 74, 30, S.altCorr === 'ok' ? C.ink : C.grey, 'left', 700);
   const temp = 18 + Math.sin(now / 9000);
   const press = 1013.25 * Math.pow(1 - S.pos.alt / 44330, 5.255);
   const cells = [
     ['PRESSURE', imperial() ? (press * 0.02953).toFixed(2) + ' inHg' : press.toFixed(1) + ' hPa', C.ink],
     ['TEMP (INSIDE)', '~' + (imperial() ? Math.round(temp * 1.8 + 32) + ' °F' : Math.round(temp) + ' °C'), C.ink],
     ['HEADING', Math.round(S.heading) + '°T ' + cardinal(S.heading), S.compassCal && !S.calSuspect ? C.ink : C.warn],
-    ['SPEED', fix ? fmtSpeed(3.2 + 0.6 * Math.sin(now / 5000)) : '—', fix ? C.ink : C.grey],
+    S.avg ? ['AVG SPEED', S.avg.ms > 1000 ? fmtSpeed(S.avg.sum / S.avg.ms) : '—', C.acc]
+          : ['SPEED', fix ? fmtSpeed(curSpeed(now)) : '—', fix ? C.ink : C.grey],
   ];
+  if (S.avg) text('averaging · ▶ Right: stop', 128, 172, 9, C.acc, 'left', 600);
   cells.forEach(([l, v, c], i) => { const x = 12 + (i % 2) * 116, y = 100 + Math.floor(i / 2) * 42; text(l, x, y, 10, C.mute, 'left', 600); text(v, x, y + 18, 16, c, 'left', 600); });
   if (!S.compassCal) text('not calibrated', 12, 172, 9, C.warn, 'left', 600);
   else if (S.calSuspect) text('check calibration', 12, 172, 9, C.warn, 'left', 600);
@@ -677,8 +746,8 @@ function drawDashboard(now, fix) {
     text(ll.lon.toFixed(5) + '° E', 12, 244, 15, fix ? C.ink : C.grey, 'left', 600);
     if (!fix) text('No GPS fix · last fix ' + age(now - S.lastFix.t) + ' ago', 12, 260, 11, C.warn, 'left', 600);
   } else text('Unavailable', 12, 226, 15, C.grey, 'left', 600);
-  text('TIME', 12, 284, 10, C.mute, 'left', 600);
-  text(new Date().toTimeString().slice(0, 8), 12, 302, 15, C.ink, 'left', 600);
+  text('TIME (' + TZ[S.settings.tz].label + ')', 12, 284, 10, C.mute, 'left', 600);
+  text(S.timeSet ? localNow().slice(11, 19) : 'Unavailable', 12, 302, 15, S.timeSet ? C.ink : C.grey, 'left', 600);
   text('GPS', 128, 284, 10, C.mute, 'left', 600);
   text(fix ? '3D · 9 sats' : searching ? 'Searching…' : 'No fix · 3 sats', 128, 302, 15, fix ? C.acc : C.warn, 'left', 600);
 }
@@ -691,16 +760,30 @@ function drawMap(now, fix) {
   ctx.strokeStyle = '#c7b69a'; ctx.lineWidth = 1;
   for (const hill of HILLS) for (const ring of hill) { ctx.beginPath(); ring.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.stroke(); }
   ctx.fillStyle = '#a9cbe0'; ctx.beginPath(); ctx.ellipse(470, 380, 40, 22, 0.4, 0, 7); ctx.fill();
-  ctx.strokeStyle = '#d23c3c'; ctx.lineWidth = 3; ctx.setLineDash([7, 4]);
-  ctx.beginPath(); ROUTE.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.stroke(); ctx.setLineDash([]);
-  if (S.track.length > 1) { ctx.strokeStyle = '#2a6fdb'; ctx.lineWidth = 2.5; ctx.beginPath(); S.track.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.stroke(); }
+  // B-50: planned route magenta and dashed, with a thin white edge so it stands out on any map
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (const line of [ROUTE, SIDE]) {
+    ctx.beginPath(); line.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+    ctx.setLineDash([]); ctx.strokeStyle = '#fff'; ctx.lineWidth = 5.5; ctx.stroke();
+    ctx.setLineDash([7, 4]); ctx.strokeStyle = '#d0109a'; ctx.lineWidth = 3; ctx.stroke();
+  }
+  ctx.setLineDash([]); ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+  for (const p of POINTS) {   // named points: one marker style, name next to it (B-27)
+    const n = shortName(p.name);
+    ctx.font = '600 10px system-ui, "Segoe UI", sans-serif'; const w = ctx.measureText(n).width;
+    ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.fillRect(p.x + 7, p.y - 7, w + 6, 14);
+    text(n, p.x + 10, p.y + 4, 10, '#1d1d1b', 'left', 600);
+    ctx.fillStyle = '#1d1d1b'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, 7); ctx.fill(); ctx.stroke();
+  }
+  if (S.track.length > 1) strokeTrack(p => [p.x, p.y], '#111', 2.5, '#5b6166', '#fff');   // B-50: walked track black with a white edge
   if (fix) {
     ctx.save(); ctx.translate(S.pos.x, S.pos.y); ctx.rotate(S.heading * Math.PI / 180);
     ctx.fillStyle = '#1f5fc8'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(8, 8); ctx.lineTo(0, 4); ctx.lineTo(-8, 8); ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.restore();
   } else if (S.lastFix && S.fixSinceWake) {
-    ctx.strokeStyle = '#555'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(S.lastFix.x, S.lastFix.y, 7, 0, 7); ctx.stroke();
+    ctx.beginPath(); ctx.arc(S.lastFix.x, S.lastFix.y, 7, 0, 7);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 5; ctx.stroke(); ctx.strokeStyle = '#555'; ctx.lineWidth = 2.5; ctx.stroke();
   }
   ctx.restore();
   // compass rose (north-up)
@@ -715,22 +798,37 @@ function drawMap(now, fix) {
     text('Not following · hold Select to re-centre', 120, 313, 11, C.ink, 'center', 600);
   }
 }
-function drawTrack(now) {
+// The recorded track: solid where measured, grey and dashed across a long GPS loss (B-21), empty where recording was stopped (B-20)
+// edge: optional colour of a thin outline drawn under every line (B-50, on the map)
+function strokeTrack(xy, color, width, gapColor, edge) {
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.setLineDash([]);
+  ctx.beginPath();
+  S.track.forEach((p, i) => { const [X, Y] = xy(p); i && p.seg === S.track[i - 1].seg && !p.gap ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); });
+  if (edge) { ctx.strokeStyle = edge; ctx.lineWidth = width + 2.5; ctx.stroke(); }
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
+  ctx.beginPath();
+  S.track.forEach((p, i) => { if (p.gap) { const [a, b] = xy(S.track[i - 1]), [X, Y] = xy(p); ctx.moveTo(a, b); ctx.lineTo(X, Y); } });
+  if (edge) { ctx.strokeStyle = edge; ctx.lineWidth = width + 2.5; ctx.stroke(); }
+  ctx.strokeStyle = gapColor; ctx.lineWidth = width; ctx.setLineDash([3, 4]); ctx.stroke();
+  ctx.setLineDash([]); ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+}
+function drawTrack(now, fix) {
   if (!S.recording && !S.track.length) {
     text('Not recording', 120, 120, 18, C.ink, 'center', 700);
     text('Press Right to start', 120, 146, 13, C.mute, 'center');
     return;
   }
-  const el = S.recording ? now - S.recStart : 0;
+  // Proposal B-22: elapsed = all recording time today; moving = only while walking; no average speed here
   const rows = [
     ['Distance', fmtDist(S.dist)],
-    ['Elapsed', S.recording ? hms(el) : '—'],
+    ['Elapsed', hms(S.elapsedMs)],
+    ['Moving', hms(S.movingMs)],
     ['Ascent', fmtAlt(S.asc)],
     ['Descent', fmtAlt(S.desc)],
-    ['Avg speed', S.recording && el > 1000 ? fmtSpeed(S.dist / 1000 / (el / 3600000)) : '—'],
   ];
   rows.forEach(([l, v], i) => { const y = 46 + i * 24; text(l, 12, y, 12, C.mute, 'left', 600); text(v, 228, y, 15, C.ink, 'right', 600); });
-  if (!S.recording) text('Stopped · press Right to start again', 120, 166, 11, C.warn, 'center', 600);
+  if (S.recording && !fix) text('No GPS fix: track paused', 120, 166, 11, C.warn, 'center', 600);
+  if (!S.recording) text("Stopped · Right continues today's file", 120, 166, 11, C.warn, 'center', 600);
   const bx = 12, by = 176, bw = 216, bh = 136;
   ctx.strokeStyle = C.line; ctx.strokeRect(bx, by, bw, bh);
   if (S.track.length > 1) {
@@ -738,9 +836,7 @@ function drawTrack(now) {
     S.track.forEach(p => { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); });
     const sc = Math.min((bw - 20) / Math.max(1, x1 - x0), (bh - 20) / Math.max(1, y1 - y0));
     const ox = bx + (bw - (x1 - x0) * sc) / 2, oy = by + (bh - (y1 - y0) * sc) / 2;
-    ctx.strokeStyle = C.acc; ctx.lineWidth = 2; ctx.beginPath();
-    S.track.forEach((p, i) => { const X = ox + (p.x - x0) * sc, Y = oy + (p.y - y0) * sc; i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); });
-    ctx.stroke();
+    strokeTrack(p => [ox + (p.x - x0) * sc, oy + (p.y - y0) * sc], C.acc, 2, C.mute);
   } else text('Waiting for points…', 120, by + 70, 11, C.mute, 'center');
 }
 function drawSettings() {

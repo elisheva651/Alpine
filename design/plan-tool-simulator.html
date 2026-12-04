@@ -1,0 +1,895 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alpine GPS Plan Tool Simulator</title>
+<!--
+  Prototype of the plan tool (product.md section 6): days, screenshots laid see-through over a
+  live map and fitted by hand (B-49), route drawn on the map. Open this file in a browser; it needs
+  internet for the map. It is a sketch to try the flow, not the real tool.
+  Two ways to place a screenshot: "By hand" (drag, pinch, turn) and "By points" (match up to 8 places
+  on the picture and on the map; the tool computes position, scale and turn, and checks the taps).
+  Not in this prototype: snapping the route to trails, writing the plan folder.
+-->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root {
+  --bg: #f4f3ef; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a65; --line: #dedcd5;
+  --accent: #2f6f4f; --route: #d4008a; --sel: #eef5f0;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #161719; --panel: #212326; --ink: #e8e6e1; --muted: #9c9a94; --line: #34363a;
+          --accent: #6fbf93; --sel: #1f2c25; }
+}
+* { box-sizing: border-box; min-width: 0; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+       display: grid; grid-template-columns: 340px 1fr; }
+#side { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+#mapwrap { position: relative; }
+#map { position: absolute; inset: 0; }
+h1 { font-size: 19px; margin: 0; }
+.note { color: var(--muted); font-size: 13px; margin: 0; }
+button, .btn { font: inherit; font-size: 14px; min-height: 38px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line);
+               background: var(--panel); color: var(--ink); cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.small { min-height: 30px; padding: 2px 8px; font-size: 13px; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.day { border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+.day.on { border-color: var(--accent); background: var(--sel); }
+.dayhead { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.dayhead b { flex: 1; }
+.dayhead span { color: var(--muted); font-size: 13px; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.shots { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.shots li { display: grid; grid-template-columns: 48px 1fr auto; gap: 8px; align-items: center; }
+.shots img { width: 48px; height: 36px; object-fit: cover; border-radius: 4px; border: 1px solid var(--line); }
+.shots .nm { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shots .st { font-size: 12px; color: var(--muted); }
+.shots .st.fit { color: var(--route); font-weight: 600; }
+.row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+label.chk { display: flex; gap: 6px; align-items: center; font-size: 14px; }
+details { border-top: 1px solid var(--line); padding-top: 10px; }
+summary { cursor: pointer; font-weight: 600; }
+pre { font-size: 11.5px; background: var(--bg); padding: 8px; border-radius: 6px; overflow: auto; max-height: 300px; }
+/* floating bars on the map */
+.bar { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 800; background: var(--panel);
+       color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; box-shadow: 0 6px 24px #0004;
+       display: none; flex-direction: column; gap: 8px; width: min(560px, calc(100% - 24px)); }
+.bar.show { display: flex; }
+.bar .hint { font-size: 13px; color: var(--muted); }
+.drophint { position: absolute; inset: 0; z-index: 900; background: #2f6f4fcc; color: #fff; font-size: 22px; display: none;
+            align-items: center; justify-content: center; pointer-events: none; }
+body.dragging .drophint { display: flex; }
+/* screenshots on the map */
+.shot { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
+.shot img { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }
+.shot.fitting { pointer-events: auto; cursor: move; touch-action: none; }
+.handle { position: absolute; left: 0; top: 0; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%;
+          background: var(--route); border: 3px solid #fff; box-shadow: 0 1px 6px #0006; cursor: nwse-resize;
+          touch-action: none; display: none; pointer-events: auto; }
+.handle.show { display: block; }
+.leaflet-tooltip.pt { background: #fff; border: 0; box-shadow: none; padding: 0 3px; font: 600 12px system-ui; color: #000; }
+/* placing by points */
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; min-height: 32px; font-size: 13px; }
+.seg button.on { background: var(--accent); color: #fff; }
+#pick { position: absolute; left: 0; top: 0; bottom: 0; width: 45%; z-index: 700; background: var(--panel);
+        border-right: 2px solid var(--line); display: none; flex-direction: column; }
+.picking #pick { display: flex; }
+.picking #map { left: 45%; }
+.picking .bar { left: 72.5%; width: min(520px, 53%); }
+.pickhead { padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+#pickScroll { flex: 1; overflow: hidden; position: relative; touch-action: none; cursor: crosshair; background: #8884; }
+#pickScroll.panning { cursor: grabbing; }
+#pickWrap { position: absolute; left: 0; top: 0; transform-origin: 0 0; --z: 1; }
+#pickImg { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; pointer-events: none; }
+.pin { position: absolute; width: 26px; height: 26px; transform: translate(-50%, -50%); border-radius: 50%; background: #0a6cff;
+       color: #fff; border: 2px solid #fff; box-shadow: 0 1px 5px #0008; font: 700 13px/22px system-ui; text-align: center; pointer-events: none; }
+.pin.wait { background: #f08c00; } .pin.bad { background: #d11a1a; }
+#pickPins .pin { transform: translate(-50%, -50%) scale(calc(1 / var(--z))); }   /* pins keep their size when zooming */
+.leaflet-marker-icon .pin { pointer-events: auto; cursor: grab; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 4px 2px 8px; border-radius: 14px;
+        background: #0a6cff; color: #fff; }
+.chip.wait { background: #f08c00; } .chip.bad { background: #d11a1a; }
+.chip .x { min-height: 22px; padding: 0 6px; border: 0; background: #fff3; color: #fff; border-radius: 10px; font-size: 11px; }
+#fitMsg { font-size: 13px; }
+/* fit suggestion */
+.sug { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 6px 0; display: grid; gap: 4px; }
+#sugMsg b { color: var(--ink); }
+.pin.guess { background: #f08c00; border-style: dashed; }
+#viewBadge { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 760; display: none; pointer-events: none;
+             font: 700 16px system-ui; padding: 8px 16px; border-radius: 20px; color: #fff; box-shadow: 0 2px 10px #0005; }
+#viewBadge.show { display: block; } #viewBadge.mine { background: #d4008a; } #viewBadge.sug { background: #11a050; }
+.picking #viewBadge { left: 72.5%; }
+.seg button[data-view="sug"].on { background: #11a050; } .seg button[data-view="mine"].on { background: #d4008a; }
+#dbg { position: absolute; right: 10px; top: 150px; z-index: 750; width: min(300px, 45%); background: var(--panel); border: 1px solid var(--line);
+       border-radius: 10px; padding: 8px; box-shadow: 0 4px 16px #0004; display: none; }
+#dbg.show { display: block; }
+#dbg canvas { width: 100%; display: block; margin-top: 6px; background: #fff; }
+/* place search on the map */
+.search { background: var(--panel); color: var(--ink); padding: 6px; border-radius: 10px; box-shadow: 0 2px 10px #0004;
+          width: min(340px, 70vw); }
+.search form { display: flex; gap: 4px; }
+.search input { flex: 1; font: 16px system-ui; min-height: 36px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px;
+                background: var(--panel); color: var(--ink); }
+.search ul { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow: auto; }
+.search li button { width: 100%; text-align: left; border: 0; border-top: 1px solid var(--line); border-radius: 0; font-size: 13px;
+                    min-height: 34px; background: transparent; }
+.search .msg { font-size: 13px; color: var(--muted); padding: 6px 4px 2px; }
+/* crop dialog */
+#crop { position: fixed; inset: 0; z-index: 1000; background: #000c; display: none; flex-direction: column; align-items: center;
+        justify-content: center; gap: 10px; padding: 16px; color: #fff; }
+#crop.show { display: flex; }
+#crop canvas { max-width: 100%; touch-action: none; cursor: crosshair; background: #222; }
+@media (max-width: 720px) {
+  body { grid-template-columns: 1fr; grid-template-rows: 58vh auto; height: auto; }
+  #mapwrap { order: -1; height: 58vh; }
+  #side { border-right: 0; border-top: 1px solid var(--line); }
+  #pick { width: 100%; bottom: auto; height: 45%; border-right: 0; border-bottom: 2px solid var(--line); }
+  .picking #map { left: 0; top: 45%; }
+  .picking .bar { left: 50%; width: calc(100% - 24px); }
+}
+</style>
+</head>
+<body>
+<aside id="side">
+  <div>
+    <h1>Plan tool — simulator</h1>
+    <p class="note">Add the day's screenshots and place each on the map: by hand (drag and turn it see-through over the map) or by points (match up to 8 places). Drop or paste (Ctrl+V) pictures anywhere, or use the buttons.</p>
+  </div>
+  <div id="days"></div>
+  <div class="row"><button id="addDay">+ Add day</button>
+    <label class="chk"><input type="checkbox" id="onlyDay"> Show only the selected day</label></div>
+  <div class="row">
+    <label class="chk">See-through while fitting <input type="range" id="op" min="20" max="100" value="55"></label>
+  </div>
+  <details>
+    <summary>What the plan knows (coordinates)</summary>
+    <p class="note">Every placed screenshot now has a position on Earth: the four corners below. This is what the device needs.</p>
+    <pre id="sum"></pre>
+    <button class="small" id="copy">Copy</button>
+  </details>
+  <p class="note">Map: OpenTopoMap, satellite or OpenStreetMap (top right of the map). Magenta dashed line = planned route as the device draws it.
+    Not in this prototype: snapping the route to trails, writing the plan folder.</p>
+</aside>
+
+<main id="mapwrap">
+  <div id="map"></div>
+  <div class="bar" id="fitbar">
+    <div class="row"><b>Placing</b> <span id="fitname" class="hint"></span><span style="flex:1"></span>
+      <div class="seg"><button data-mode="hand">By hand</button><button data-mode="pts">By points</button></div></div>
+    <div id="handUI">
+      <div class="hint">Drag the picture to move it. Drag the magenta dot to resize and turn it.
+        On a phone: two fingers. With a mouse: wheel to resize, Shift + wheel to turn. Pan the map by dragging outside the picture.</div>
+      <div class="row" style="margin-top:6px"><button class="small" data-rot="-1">↺ 1°</button><button class="small" data-rot="1">↻ 1°</button>
+        <button class="small" id="level">Make level</button><button class="small" id="here">Bring to middle of map</button></div>
+    </div>
+    <div id="ptsUI">
+      <div class="hint" id="ptsHint"></div>
+      <div class="chips" id="chips" style="margin-top:6px"></div>
+    </div>
+    <div class="sug">
+      <div class="row"><button class="small" id="sugBtn">Suggest a better fit</button><span id="sugMsg" class="hint"></span></div>
+      <div class="row" id="sugAct" style="display:none"><span class="hint">Show:</span>
+        <div class="seg"><button data-view="mine">Your fit</button><button data-view="sug">Suggestion</button></div>
+        <span class="hint">(key C switches)</span><span style="flex:1"></span>
+        <button class="small pri" id="sugUse">Use suggestion</button><button class="small" id="sugKeep">Keep mine</button></div>
+      <label class="chk hint"><input type="checkbox" id="dbgChk"> Show what was compared (simulator only)</label>
+    </div>
+    <div class="row"><span id="fitMsg"></span><span style="flex:1"></span>
+      <button class="small" id="fitDel">Remove</button><button class="pri" id="fitDone">Done</button></div>
+  </div>
+  <div id="pick">
+    <div class="row pickhead"><span>Picture: tap to set a point. Zoom with the wheel or two fingers, drag to move.</span><span style="flex:1"></span>
+      <button class="small" id="pzOut" title="Zoom out">−</button><button class="small" id="pzIn" title="Zoom in">+</button>
+      <button class="small" id="pzFit">Whole picture</button></div>
+    <div id="pickScroll"><div id="pickWrap"><img id="pickImg" alt=""><div id="pickPins"></div></div></div>
+  </div>
+  <div class="bar" id="drawbar">
+    <div class="hint"><b>Drawing the route</b> for <span id="drawday"></span>. Tap or click the map to add points; screenshots stay visible under the line.</div>
+    <div class="row"><button class="small" id="drawUndo">Undo point</button><span style="flex:1"></span>
+      <button class="small" id="drawCancel">Cancel</button><button class="pri" id="drawDone">Finish line</button></div>
+  </div>
+  <div id="viewBadge"></div>
+  <div id="dbg"><div class="hint">Grey: lines found on the tool's map. Blue: the picture's lines where it sits now.
+    Magenta: where the suggestion would put them.</div><canvas id="dbgC"></canvas></div>
+  <div class="drophint">Drop screenshots or a GPX file</div>
+</main>
+
+<div id="crop">
+  <div>Drag a frame around the map part. Leave out the app's bars, buttons and search box.</div>
+  <canvas id="cc"></canvas>
+  <div class="row"><button id="cropSkip">Skip this picture</button><button id="cropAll">Use whole picture</button>
+    <button class="pri" id="cropUse">Use frame</button></div>
+</div>
+
+<input type="file" id="fImg" accept="image/*" multiple hidden>
+<input type="file" id="fGpx" accept=".gpx,application/gpx+xml" hidden>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// ---------- map ----------
+const map = L.map('map', { zoomAnimation: false, markerZoomAnimation: false, maxZoom: 19 }).setView([46.655, 8.04], 14);
+const layers = {
+  // crossOrigin: the page may read the tiles' pixels, which the fit suggestion needs
+  'OpenTopoMap': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { maxNativeZoom: 17, maxZoom: 19, crossOrigin: 'anonymous',
+    attribution: '© OpenStreetMap contributors, SRTM | © OpenTopoMap (CC-BY-SA)' }),
+  'Satellite': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 19, maxZoom: 19,
+    crossOrigin: 'anonymous', attribution: 'Imagery © Esri' }),
+  'OpenStreetMap': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxNativeZoom: 19, maxZoom: 19, crossOrigin: 'anonymous',
+    attribution: '© OpenStreetMap contributors' }),
+};
+layers.OpenTopoMap.addTo(map);
+let baseLayer = layers.OpenTopoMap;
+map.on('baselayerchange', e => { baseLayer = e.layer; });
+
+// Start where the user last worked (kept in this browser); the first time, at the sample route.
+try { const v = JSON.parse(localStorage.getItem('planToolView')); if (v) map.setView([v.lat, v.lng], v.z); } catch (e) {}
+map.on('moveend', () => { try { const c = map.getCenter(); localStorage.setItem('planToolView', JSON.stringify({ lat: c.lat, lng: c.lng, z: map.getZoom() })); } catch (e) {} });
+
+// Place search (OpenStreetMap Nominatim: free, search on Enter only, at most 1 request a second) and "my location".
+const Search = L.Control.extend({ options: { position: 'topleft' }, onAdd() {
+  const d = L.DomUtil.create('div', 'search');
+  d.innerHTML = `<form><input type="search" placeholder="Go to a place: village, peak, hut…" aria-label="Search a place">
+    <button class="small" type="submit">Go</button><button class="small" type="button" data-me title="Go to my location">◎ Me</button></form><ul></ul>`;
+  L.DomEvent.disableClickPropagation(d); L.DomEvent.disableScrollPropagation(d);
+  const ul = d.querySelector('ul'), msg = t => { ul.innerHTML = `<li class="msg">${esc(t)}</li>`; };
+  let found = [];
+  d.querySelector('form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const q = d.querySelector('input').value.trim(); if (!q) return;
+    msg('Searching…');
+    try {
+      const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=6&accept-language=en&q=' + encodeURIComponent(q));
+      found = await r.json();
+      if (!found.length) return msg('Nothing found. Try another spelling or a nearby town.');
+      ul.innerHTML = found.map((f, i) => `<li><button type="button" data-i="${i}">${esc(f.display_name)}</button></li>`).join('');
+      go(found[0]);
+    } catch (err) { msg('Search needs an internet connection.'); }
+  });
+  ul.addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) { go(found[b.dataset.i]); ul.innerHTML = ''; } });
+  function go(f) {
+    const [s, n, w, e] = f.boundingbox.map(Number);
+    if (n - s > 0.002) map.fitBounds([[s, w], [n, e]], { maxZoom: 15 }); else map.setView([+f.lat, +f.lon], 15);
+  }
+  d.querySelector('[data-me]').addEventListener('click', () => {
+    if (!navigator.geolocation) return msg('This browser cannot give your location.');
+    msg('Finding your location…');
+    navigator.geolocation.getCurrentPosition(p => { ul.innerHTML = ''; map.setView([p.coords.latitude, p.coords.longitude], 14); },
+      () => msg('Location not available. Allow location for this page, or search a place.'), { timeout: 10000 });
+  });
+  return d;
+} });
+new Search().addTo(map);
+L.control.layers(layers, null, { collapsed: false }).addTo(map);
+L.control.scale({ imperial: false }).addTo(map);
+map.createPane('shots').style.zIndex = 350;        // under the route lines (overlayPane = 400)
+const shotPane = map.getPane('shots');
+const routeLayer = L.layerGroup().addTo(map);
+const outline = L.polygon([], { color: '#d4008a', weight: 2, dashArray: '4 4', fill: false, interactive: false });
+
+// ---------- data ----------
+let nextId = 1, zTop = 1;
+const days = [{ id: nextId++, name: 'Day 1', shots: [], points: [],
+  lines: [[[46.6596,8.0546],[46.6612,8.0497],[46.6631,8.0441],[46.6655,8.0372],[46.6679,8.0302],[46.6694,8.0241]]], sample: true }];
+let cur = days[0], fitting = null, drawing = null, queue = [];
+let mode = 'hand', pickZoom = 1;                     // how the screenshot being placed is fitted
+const pins = L.layerGroup().addTo(map);
+const mPerWorld = lat => 40075016.686 * Math.cos(lat * Math.PI / 180) / 256;   // metres per zoom-0 world pixel
+const done = sh => sh.pairs.filter(p => p.map);
+
+// ---------- coordinates: a shot is centre (world px at zoom 0), scale (world px per picture px), rotation ----------
+const toWorld = cp => map.project(map.containerPointToLatLng(cp), 0);
+const fromWorld = p => map.unproject(p, 0);
+function corner(sh, ix, iy) {
+  const dx = (ix - sh.w / 2) * sh.s, dy = (iy - sh.h / 2) * sh.s, c = Math.cos(sh.r), s = Math.sin(sh.r);
+  return L.point(sh.cx + dx * c - dy * s, sh.cy + dx * s + dy * c);
+}
+function xform(sh, m0, m1, k, dt) {   // scale k and turn dt about world point m0, which moves to m1
+  const vx = (sh.cx - m0.x) * k, vy = (sh.cy - m0.y) * k, c = Math.cos(dt), s = Math.sin(dt);
+  sh.cx = m1.x + vx * c - vy * s; sh.cy = m1.y + vx * s + vy * c; sh.s *= k; sh.r += dt;
+}
+function render(sh) {
+  const waiting = sh === fitting && mode === 'pts' && !sh.placed && done(sh).length < 2;
+  const vis = !sh.hidden && !waiting && (!$('#onlyDay').checked || sh.day === cur);
+  if (sh === fitting && !vis) outline.setLatLngs([]);
+  sh.el.style.display = vis ? '' : 'none';
+  if (!vis) return;
+  const showSug = sh === fitting && sug && sug.sh === sh && sugView === 'sug';
+  const P = showSug ? { ...sh, ...sug } : sh;           // where the picture is drawn: the user's fit or the suggestion
+  const k = P.s * map.getZoomScale(map.getZoom(), 0);
+  const lp = map.latLngToLayerPoint(fromWorld(L.point(P.cx, P.cy)));
+  sh.el.style.transform = `translate(${lp.x}px,${lp.y}px) rotate(${P.r}rad) scale(${k}) translate(${-sh.w / 2}px,${-sh.h / 2}px)`;
+  sh.el.style.zIndex = sh.z;
+  sh.el.style.opacity = sh === fitting ? $('#op').value / 100 : 1;
+  if (sh === fitting) {
+    const h = map.latLngToLayerPoint(fromWorld(corner(sh, sh.w, sh.h)));
+    handle.style.transform = `translate(${h.x}px,${h.y}px)`;
+    handle.style.display = showSug ? 'none' : '';
+    outline.setStyle({ color: showSug ? '#11a050' : '#d4008a', weight: showSug ? 3 : 2 });
+    outline.setLatLngs([[0,0],[sh.w,0],[sh.w,sh.h],[0,sh.h]].map(([x, y]) => fromWorld(corner(P, x, y))));
+  }
+}
+const renderAll = () => days.forEach(d => d.shots.forEach(render));
+map.on('zoom zoomend viewreset moveend', renderAll);
+
+// ---------- adding screenshots ----------
+function enqueue(files) {
+  for (const f of files) {
+    if (f.type.startsWith('image/')) queue.push(f);
+    else if (/\.gpx$/i.test(f.name)) f.text().then(loadGpx);
+  }
+  if (!fitting && !$('#crop').classList.contains('show')) nextInQueue();
+}
+function nextInQueue() {
+  const f = queue.shift(); if (!f) return;
+  const img = new Image();
+  img.onload = () => openCrop(img, f.name || 'Pasted screenshot');
+  img.src = URL.createObjectURL(f);
+}
+
+// crop dialog
+let cropImg, cropName, rect, cropScale;
+const cc = $('#cc'), cx = cc.getContext('2d');
+function openCrop(img, name) {
+  cropImg = img; cropName = name;
+  cropScale = Math.min(innerWidth * 0.9 / img.width, innerHeight * 0.7 / img.height, 1);
+  cc.width = Math.round(img.width * cropScale); cc.height = Math.round(img.height * cropScale);
+  rect = null; drawCrop(); $('#crop').classList.add('show');
+}
+function drawCrop() {
+  cx.drawImage(cropImg, 0, 0, cc.width, cc.height);
+  if (!rect) return;
+  const r = normRect(rect);
+  cx.fillStyle = '#000a';
+  cx.fillRect(0, 0, cc.width, r.y); cx.fillRect(0, r.y + r.h, cc.width, cc.height - r.y - r.h);
+  cx.fillRect(0, r.y, r.x, r.h); cx.fillRect(r.x + r.w, r.y, cc.width - r.x - r.w, r.h);
+  cx.strokeStyle = '#fff'; cx.lineWidth = 2; cx.strokeRect(r.x, r.y, r.w, r.h);
+}
+const normRect = r => ({ x: Math.min(r.x0, r.x1), y: Math.min(r.y0, r.y1), w: Math.abs(r.x1 - r.x0), h: Math.abs(r.y1 - r.y0) });
+const canvasPt = e => { const b = cc.getBoundingClientRect(); return [(e.clientX - b.left) * cc.width / b.width, (e.clientY - b.top) * cc.height / b.height]; };
+cc.addEventListener('pointerdown', e => { cc.setPointerCapture(e.pointerId); const [x, y] = canvasPt(e); rect = { x0: x, y0: y, x1: x, y1: y }; });
+cc.addEventListener('pointermove', e => { if (!rect || !cc.hasPointerCapture(e.pointerId)) return; [rect.x1, rect.y1] = canvasPt(e); drawCrop(); });
+function finishCrop(useRect) {
+  $('#crop').classList.remove('show');
+  let r = { x: 0, y: 0, w: cropImg.width, h: cropImg.height };
+  if (useRect && rect) { const n = normRect(rect); if (n.w > 10 && n.h > 10) r = { x: n.x / cropScale, y: n.y / cropScale, w: n.w / cropScale, h: n.h / cropScale }; }
+  const c = document.createElement('canvas'); c.width = Math.round(r.w); c.height = Math.round(r.h);
+  c.getContext('2d').drawImage(cropImg, r.x, r.y, r.w, r.h, 0, 0, c.width, c.height);
+  c.toBlob(b => placeShot(URL.createObjectURL(b), c.width, c.height, cropName), 'image/jpeg', 0.9);
+}
+$('#cropUse').onclick = () => finishCrop(true);
+$('#cropAll').onclick = () => finishCrop(false);
+$('#cropSkip').onclick = () => { $('#crop').classList.remove('show'); nextInQueue(); };
+
+function placeShot(url, w, h, name) {   // appears in the middle of what the user is looking at; the map does not jump
+  const size = map.getSize(), zs = map.getZoomScale(map.getZoom(), 0);
+  const c = toWorld(size.divideBy(2));
+  const sh = { id: nextId++, day: cur, name, url, w, h, cx: c.x, cy: c.y, r: 0, z: zTop++, hidden: false, placed: false, pairs: [],
+               s: Math.min(size.x * 0.6 / w, size.y * 0.6 / h) / zs };
+  sh.el = document.createElement('div'); sh.el.className = 'shot';
+  sh.el.style.width = w + 'px'; sh.el.style.height = h + 'px';
+  sh.el.innerHTML = `<img src="${url}" alt="">`;
+  shotPane.appendChild(sh.el); bindShot(sh);
+  cur.shots.push(sh); startFit(sh);
+}
+
+// ---------- fitting by hand ----------
+const handle = document.createElement('div'); handle.className = 'handle'; shotPane.appendChild(handle);
+L.DomEvent.disableClickPropagation(handle);
+function startFit(sh, m = mode) {
+  if (drawing) endDraw(false);
+  clearSug();
+  if (fitting && fitting !== sh) fitting.el.classList.remove('fitting');
+  fitting = sh; mode = m; sh.hidden = false;
+  sh.el.classList.toggle('fitting', mode === 'hand'); handle.classList.toggle('show', mode === 'hand');
+  outline.addTo(map); $('#fitname').textContent = '“' + sh.name + '”'; $('#fitbar').classList.add('show');
+  document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  $('#handUI').style.display = mode === 'hand' ? '' : 'none';
+  $('#ptsUI').style.display = mode === 'pts' ? '' : 'none';
+  $('#fitMsg').textContent = '';
+  setPicking(mode === 'pts');
+  if (mode === 'pts') { $('#pickImg').src = sh.url; pickZoom = 1; sizePick(); } else { pins.clearLayers(); map.getContainer().style.cursor = ''; }
+  ptsUpdate(); sugUI(); renderAll(); ui();
+}
+function setPicking(on) {
+  if ($('#mapwrap').classList.contains('picking') === on) return;
+  $('#mapwrap').classList.toggle('picking', on); map.invalidateSize({ animate: false });
+}
+function endFit(removing) {
+  if (!fitting) return;
+  if (!removing && mode === 'pts' && !fitting.placed && done(fitting).length < 2) { $('#fitMsg').textContent = 'Match at least 2 points first.'; return; }
+  if (!removing) fitting.placed = true;
+  fitting.el.classList.remove('fitting'); handle.classList.remove('show'); outline.remove(); pins.clearLayers();
+  map.getContainer().style.cursor = ''; setPicking(false);
+  clearSug(); $('#dbg').classList.remove('show');
+  fitting = null; $('#fitbar').classList.remove('show'); renderAll(); ui(); nextInQueue();
+}
+document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { if (fitting) startFit(fitting, b.dataset.mode); });
+
+// ---------- placing by points: up to 8 places matched on the picture and on the map ----------
+// The picture panel is a small zoomable viewer: wheel or two fingers zoom, drag moves, a tap (no movement) sets a point.
+const pv = { z: 1, tx: 0, ty: 0, bw: 1, bh: 1 }, PZMAX = 12;
+const pane = $('#pickScroll'), wrap = $('#pickWrap');
+function sizePick() {                    // show the whole picture, centred
+  if (!fitting) return;
+  const W = pane.clientWidth, H = pane.clientHeight, k = Math.min(W / fitting.w, H / fitting.h);
+  pv.bw = fitting.w * k; pv.bh = fitting.h * k; pv.z = 1; pv.tx = (W - pv.bw) / 2; pv.ty = (H - pv.bh) / 2;
+  wrap.style.width = pv.bw + 'px'; wrap.style.height = pv.bh + 'px'; pvApply();
+}
+function pvApply() {
+  // keep at least part of the picture in view
+  const W = pane.clientWidth, H = pane.clientHeight, w = pv.bw * pv.z, h = pv.bh * pv.z;
+  pv.tx = Math.min(W * 0.8, Math.max(W * 0.2 - w, pv.tx)); pv.ty = Math.min(H * 0.8, Math.max(H * 0.2 - h, pv.ty));
+  wrap.style.transform = `translate(${pv.tx}px,${pv.ty}px) scale(${pv.z})`; wrap.style.setProperty('--z', pv.z);
+}
+function pvZoom(k, px, py) {             // zoom by k keeping the point (px,py) of the pane still
+  const z = Math.min(PZMAX, Math.max(1, pv.z * k)); k = z / pv.z;
+  pv.tx = px - (px - pv.tx) * k; pv.ty = py - (py - pv.ty) * k; pv.z = z; pvApply();
+}
+const panePt = e => { const b = pane.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
+$('#pzIn').onclick = () => pvZoom(1.6, pane.clientWidth / 2, pane.clientHeight / 2);
+$('#pzOut').onclick = () => pvZoom(1 / 1.6, pane.clientWidth / 2, pane.clientHeight / 2);
+$('#pzFit').onclick = sizePick;
+addEventListener('resize', () => { if (fitting && mode === 'pts') sizePick(); });
+pane.addEventListener('wheel', e => { e.preventDefault(); const p = panePt(e); pvZoom(Math.exp(-e.deltaY * 0.0015), p.x, p.y); }, { passive: false });
+const pvPts = new Map(); let pvMoved = 0;
+pane.addEventListener('pointerdown', e => {
+  pane.setPointerCapture(e.pointerId); pvPts.set(e.pointerId, panePt(e));
+  if (pvPts.size === 1) pvMoved = 0; else pvMoved = 99;   // a second finger means zooming, not a tap
+});
+pane.addEventListener('pointermove', e => {
+  if (!pvPts.has(e.pointerId)) return;
+  const before = [...pvPts.values()]; pvPts.set(e.pointerId, panePt(e)); const after = [...pvPts.values()];
+  if (after.length === 1) {
+    const dx = after[0].x - before[0].x, dy = after[0].y - before[0].y;
+    pvMoved += Math.abs(dx) + Math.abs(dy);
+    if (pvMoved > 6) { pane.classList.add('panning'); pv.tx += dx; pv.ty += dy; pvApply(); }
+  } else {
+    const [a0, b0] = before, [a1, b1] = after, d0 = Math.hypot(b0.x - a0.x, b0.y - a0.y), d1 = Math.hypot(b1.x - a1.x, b1.y - a1.y);
+    const m0 = { x: (a0.x + b0.x) / 2, y: (a0.y + b0.y) / 2 }, m1 = { x: (a1.x + b1.x) / 2, y: (a1.y + b1.y) / 2 };
+    pv.tx += m1.x - m0.x; pv.ty += m1.y - m0.y;
+    if (d0 > 1) pvZoom(d1 / d0, m1.x, m1.y); else pvApply();
+  }
+});
+const pvUp = e => {
+  if (!pvPts.has(e.pointerId)) return;
+  const p = pvPts.get(e.pointerId); pvPts.delete(e.pointerId);
+  if (pvPts.size) return;
+  pane.classList.remove('panning');
+  if (pvMoved <= 6 && e.type === 'pointerup') pickTap(p);
+};
+pane.addEventListener('pointerup', pvUp); pane.addEventListener('pointercancel', pvUp);
+function pickTap(p) {
+  const sh = fitting;
+  const ix = (p.x - pv.tx) / pv.z / pv.bw * sh.w, iy = (p.y - pv.ty) / pv.z / pv.bh * sh.h;
+  if (ix < 0 || iy < 0 || ix > sh.w || iy > sh.h) return;   // tapped beside the picture
+  let pr = sh.pairs.find(q => !q.map);
+  if (pr) pr.img = [ix, iy];                                // tapped the picture again: move the waiting point
+  else if (sh.pairs.length < 8) sh.pairs.push(pr = { img: [ix, iy], map: null });
+  else { $('#fitMsg').textContent = 'At most 8 points. Remove one first.'; return; }
+  // From 2 matched points on, the tool knows roughly where the picture lies: propose the map place at once.
+  pr.guess = done(sh).length >= 2 ? fromWorld(corner(sh, ix, iy)) : null;
+  ptsUpdate();
+}
+function solve(sh) {                    // least-squares fit of position, scale and turn (no stretching)
+  clearSug();
+  const P = done(sh); if (P.length < 2) return;
+  const q = P.map(p => [p.img[0] - sh.w / 2, p.img[1] - sh.h / 2]), m = P.map(p => map.project(p.map, 0)), n = P.length;
+  let ub = 0, vb = 0, xb = 0, yb = 0;
+  q.forEach(([u, v], i) => { ub += u; vb += v; xb += m[i].x; yb += m[i].y; });
+  ub /= n; vb /= n; xb /= n; yb /= n;
+  let su = 0, sa = 0, sb = 0;
+  q.forEach(([u, v], i) => { const u0 = u - ub, v0 = v - vb, x0 = m[i].x - xb, y0 = m[i].y - yb;
+    su += u0 * u0 + v0 * v0; sa += u0 * x0 + v0 * y0; sb += u0 * y0 - v0 * x0; });
+  if (su < 1) return;
+  const a = sa / su, b = sb / su;
+  sh.s = Math.hypot(a, b); sh.r = Math.atan2(b, a); sh.cx = xb - a * ub + b * vb; sh.cy = yb - b * ub - a * vb;
+  P.forEach((p, i) => { const [u, v] = q[i];
+    p.err = Math.hypot(a * u - b * v + sh.cx - m[i].x, b * u + a * v + sh.cy - m[i].y) * mPerWorld(p.map.lat); });
+  render(sh); summary();
+}
+const BAD = 30;   // metres: a point further than this from where the others put it is shown red
+function ptsUpdate() {
+  const sh = fitting;
+  if (!sh || mode !== 'pts') return;
+  const P = sh.pairs, D = done(sh), n = D.length, wait = P.find(p => !p.map);
+  const worst = Math.max(0, ...D.map(p => p.err || 0));
+  const cls = p => !p.map ? 'wait' : n > 2 && p.err > BAD ? 'bad' : '';
+  $('#ptsHint').innerHTML = wait && wait.guess ? `<b>Is pin ${P.indexOf(wait) + 1} on the same place?</b> The tool put it where it expects it on the map.
+      If it is right, press <button class="small pri" data-confirm>Confirm</button>; if not, drag it, or tap the right place on the map.`
+    : wait ? `<b>Now tap the same place on the map</b> for point ${P.indexOf(wait) + 1}. (Tapping the picture again moves the point.)`
+    : P.length >= 8 ? 'All 8 points used. Drag a pin on the map to correct it, or remove a point.'
+    : `Tap a place on the picture you can also find on the map (summit, hut, junction, lake): point ${P.length + 1} of up to 8. Places far apart work best.`;
+  $('#fitMsg').textContent = n < 2 ? 'Two matched points place the picture.'
+    : n === 2 ? 'Placed. A third point lets the tool check your taps.'
+    : worst > BAD ? `Points disagree by up to ${Math.round(worst)} m: check the red one.` : `Good: the points agree within ${Math.round(worst)} m.`;
+  $('#chips').innerHTML = P.map((p, i) => `<span class="chip ${cls(p)}">${i + 1}: ${!p.map ? (p.guess ? 'confirm?' : 'map?') : n > 2 ? Math.round(p.err) + ' m' : '✓'}
+    <button class="x" data-rm="${i}" title="Remove point">✕</button></span>`).join('');
+  $('#pickPins').innerHTML = P.map((p, i) => `<div class="pin ${cls(p)}" style="left:${p.img[0] / sh.w * 100}%;top:${p.img[1] / sh.h * 100}%">${i + 1}</div>`).join('');
+  pins.clearLayers();
+  P.forEach((p, i) => { const at = p.map || p.guess; if (!at) return;
+    L.marker(at, { draggable: true, icon: L.divIcon({ className: '', html: `<div class="pin ${cls(p)} ${p.map ? '' : 'guess'}">${i + 1}</div>`, iconSize: [0, 0] }) })
+      .on('dragend', e => { p.map = e.target.getLatLng(); p.guess = null; solve(sh); ptsUpdate(); renderAll(); }).addTo(pins); });
+  map.getContainer().style.cursor = wait ? 'crosshair' : '';
+  sugUI();
+}
+$('#ptsHint').addEventListener('click', e => {
+  if (!e.target.closest('[data-confirm]')) return;
+  const p = fitting.pairs.find(q => !q.map && q.guess); if (!p) return;
+  p.map = p.guess; p.guess = null; solve(fitting); ptsUpdate(); renderAll();
+});
+$('#chips').addEventListener('click', e => {
+  const b = e.target.closest('[data-rm]'); if (!b) return;
+  fitting.pairs.splice(+b.dataset.rm, 1); solve(fitting); ptsUpdate(); renderAll();
+});
+function bindShot(sh) {
+  const el = sh.el, pts = new Map();
+  L.DomEvent.disableClickPropagation(el); L.DomEvent.disableScrollPropagation(el);
+  el.addEventListener('pointerdown', e => {
+    if (sh !== fitting) return;
+    el.setPointerCapture(e.pointerId); pts.set(e.pointerId, map.mouseEventToContainerPoint(e)); map.dragging.disable(); clearSug();
+  });
+  el.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return;
+    const before = [...pts.values()];
+    pts.set(e.pointerId, map.mouseEventToContainerPoint(e));
+    const after = [...pts.values()];
+    if (after.length === 1) xform(sh, toWorld(before[0]), toWorld(after[0]), 1, 0);
+    else {
+      const [a0, b0] = before, [a1, b1] = after, v0 = b0.subtract(a0), v1 = b1.subtract(a1);
+      const len0 = Math.hypot(v0.x, v0.y); if (len0 < 1) return;
+      xform(sh, toWorld(a0.add(b0).divideBy(2)), toWorld(a1.add(b1).divideBy(2)),
+            Math.hypot(v1.x, v1.y) / len0, Math.atan2(v1.y, v1.x) - Math.atan2(v0.y, v0.x));
+    }
+    render(sh);
+  });
+  const up = e => { pts.delete(e.pointerId); if (!pts.size) { map.dragging.enable(); summary(); } };
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  el.addEventListener('wheel', e => {
+    if (sh !== fitting) return;
+    e.preventDefault();
+    clearSug();
+    const m = toWorld(map.mouseEventToContainerPoint(e));
+    if (e.shiftKey) xform(sh, m, m, 1, (e.deltaY || e.deltaX) * 0.0015);
+    else xform(sh, m, m, Math.exp(-e.deltaY * 0.0015), 0);
+    render(sh); summary();
+  }, { passive: false });
+}
+let hPrev = null;
+handle.addEventListener('pointerdown', e => { handle.setPointerCapture(e.pointerId); hPrev = map.mouseEventToContainerPoint(e); map.dragging.disable(); clearSug(); });
+handle.addEventListener('pointermove', e => {
+  if (!hPrev || !fitting) return;
+  const sh = fitting, p = map.mouseEventToContainerPoint(e);
+  const c = map.latLngToContainerPoint(fromWorld(L.point(sh.cx, sh.cy)));
+  const v0 = hPrev.subtract(c), v1 = p.subtract(c), m = L.point(sh.cx, sh.cy);
+  xform(sh, m, m, Math.hypot(v1.x, v1.y) / Math.max(1, Math.hypot(v0.x, v0.y)), Math.atan2(v1.y, v1.x) - Math.atan2(v0.y, v0.x));
+  hPrev = p; render(sh);
+});
+const hUp = () => { hPrev = null; map.dragging.enable(); summary(); };
+handle.addEventListener('pointerup', hUp); handle.addEventListener('pointercancel', hUp);
+document.querySelectorAll('[data-rot]').forEach(b => b.onclick = () => {
+  clearSug(); const sh = fitting, m = L.point(sh.cx, sh.cy); xform(sh, m, m, 1, b.dataset.rot * Math.PI / 180); render(sh); summary();
+});
+$('#level').onclick = () => { clearSug(); fitting.r = 0; render(fitting); summary(); };
+$('#here').onclick = () => { clearSug(); const c = toWorld(map.getSize().divideBy(2)); fitting.cx = c.x; fitting.cy = c.y; render(fitting); summary(); };
+$('#fitDone').onclick = endFit;
+$('#fitDel').onclick = () => { const sh = fitting; endFit(true); removeShot(sh); };
+$('#op').oninput = renderAll;
+function removeShot(sh) { sh.el.remove(); sh.day.shots = sh.day.shots.filter(x => x !== sh); ui(); }
+
+// ---------- fit suggestion: compare the lines of the picture with the lines of the tool's map ----------
+// Both images are reduced to their lines (edges), ignoring colour. The tool then tries small changes of position,
+// size and turn around the user's fit and keeps the one where most of the picture's lines lie on the map's lines.
+// The picture itself is never changed; only where it sits.
+let sug = null;
+let sugView = 'mine';                     // which placement is on screen while a suggestion exists: 'mine' or 'sug'
+function setView(v) {
+  sugView = sug ? v : 'mine';
+  document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === sugView));
+  const badge = $('#viewBadge');
+  badge.className = sug ? 'show ' + sugView : '';
+  badge.textContent = sugView === 'sug' ? 'Showing: SUGGESTION' : 'Showing: YOUR FIT';
+  // the user's pins belong to the user's fit only
+  if (sugView === 'sug') pins.remove(); else pins.addTo(map);
+  if (fitting) render(fitting);
+}
+let sugNote = '';                       // the last result message, kept until the user changes the fit
+function clearSug() { sug = null; sugNote = ''; $('#sugAct').style.display = 'none'; setView('mine'); sugUI(); }
+function sugUI() {
+  if (!fitting) return;
+  const ready = mode === 'hand' || done(fitting).length >= 2;
+  $('#sugBtn').disabled = !ready || $('#sugBtn').dataset.busy === '1';
+  if (sug) return;
+  $('#sugMsg').innerHTML = sugNote || (!ready ? 'Match 2 points, then the tool can suggest a better fit.'
+    : mode === 'hand' ? 'Works when the picture is roughly in place. Matching 2 points (By points) gives a better suggestion.'
+    : 'The tool compares the lines of both maps near your fit.');
+}
+function edges(id, w, h) {               // grey levels → smoothed → strength of change → keep the strongest 15 %
+  const g = new Float32Array(w * h), d = id.data;
+  for (let i = 0; i < w * h; i++) g[i] = 0.3 * d[4 * i] + 0.59 * d[4 * i + 1] + 0.11 * d[4 * i + 2];
+  const b = new Float32Array(w * h);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    let s = 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) s += g[(y + j) * w + x + i]; b[y * w + x] = s / 9;
+  }
+  const m = new Float32Array(w * h), hist = new Uint32Array(1024); let mx = 1;
+  for (let y = 2; y < h - 2; y++) for (let x = 2; x < w - 2; x++) {
+    const k = y * w + x;
+    const gx = b[k - w + 1] + 2 * b[k + 1] + b[k + w + 1] - b[k - w - 1] - 2 * b[k - 1] - b[k + w - 1];
+    const gy = b[k + w - 1] + 2 * b[k + w] + b[k + w + 1] - b[k - w - 1] - 2 * b[k - w] - b[k - w + 1];
+    m[k] = Math.hypot(gx, gy); if (m[k] > mx) mx = m[k];
+  }
+  for (let k = 0; k < w * h; k++) if (m[k] > 0) hist[Math.min(1023, (m[k] / mx * 1023) | 0)]++;
+  let total = 0; for (const c of hist) total += c;
+  let acc = 0, t = 1023; while (t > 0 && acc < total * 0.15) acc += hist[t--];
+  const thr = Math.max(t / 1023 * mx, mx * 0.04), e = new Uint8Array(w * h);
+  for (let k = 0; k < w * h; k++) e[k] = m[k] > thr ? 1 : 0;
+  return e;
+}
+function distMap(e, w, h) {              // distance from every pixel to the nearest line pixel
+  const D = new Float32Array(w * h); for (let k = 0; k < w * h; k++) D[k] = e[k] ? 0 : 1e6;
+  const r2 = Math.SQRT2;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const k = y * w + x; let v = D[k];
+    if (x > 0) v = Math.min(v, D[k - 1] + 1);
+    if (y > 0) { v = Math.min(v, D[k - w] + 1); if (x > 0) v = Math.min(v, D[k - w - 1] + r2); if (x < w - 1) v = Math.min(v, D[k - w + 1] + r2); }
+    D[k] = v; }
+  for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) { const k = y * w + x; let v = D[k];
+    if (x < w - 1) v = Math.min(v, D[k + 1] + 1);
+    if (y < h - 1) { v = Math.min(v, D[k + w] + 1); if (x < w - 1) v = Math.min(v, D[k + w + 1] + r2); if (x > 0) v = Math.min(v, D[k + w - 1] + r2); }
+    D[k] = v; }
+  return D;
+}
+function tileUrl(z, x, y) {
+  return baseLayer._url.replace('{s}', 'abc'[(x + y) % 3]).replace('{z}', z).replace('{x}', x).replace('{y}', y).replace('{r}', '');
+}
+async function mapArea(ox, oy, W, H, z) {  // draw the tool's map for this area at zoom z into a canvas
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const cx = c.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, W, H);
+  const n = 2 ** z, jobs = [];
+  for (let ty = Math.floor(oy / 256); ty <= Math.floor((oy + H - 1) / 256); ty++)
+    for (let tx = Math.floor(ox / 256); tx <= Math.floor((ox + W - 1) / 256); tx++) {
+      if (ty < 0 || ty >= n) continue;
+      jobs.push(new Promise(res => { const im = new Image(); im.crossOrigin = 'anonymous';
+        im.onload = () => { cx.drawImage(im, tx * 256 - ox, ty * 256 - oy); res(); }; im.onerror = res;
+        im.src = tileUrl(z, ((tx % n) + n) % n, ty); }));
+    }
+  await Promise.all(jobs);
+  return cx.getImageData(0, 0, W, H);      // throws if the map service forbids reading its pixels
+}
+async function suggestFit() {
+  const sh = fitting; if (!sh) return;
+  clearSug(); const btn = $('#sugBtn'); btn.dataset.busy = '1'; btn.disabled = true;
+  const say = t => { sugNote = t; $('#sugMsg').innerHTML = t; };
+  say('Comparing the lines of both maps…');
+  try {
+    // a satellite photo has edges (trees, rock, shadow) but no map lines: comparing gives confident wrong answers
+    if (baseLayer === layers.Satellite) return say('Comparing works only against a drawn map. Switch to OpenTopoMap or OpenStreetMap.');
+    const narrow = mode === 'pts' && done(sh).length >= 2;      // 2 points fix size and turn well: search close by
+    const lat = fromWorld(L.point(sh.cx, sh.cy)).lat, mpw = mPerWorld(lat);
+    const shiftM = narrow ? 80 : 400, scaleR = narrow ? 0.05 : 0.2, rotR = (narrow ? 4 : 12) * Math.PI / 180;
+    // work at about 480 px on the long side, at the map zoom whose pixels match the picture's
+    const maxN = baseLayer.options.maxNativeZoom || 18;
+    const Z = Math.max(2, Math.min(maxN, Math.round(Math.log2(640 / Math.max(sh.w, sh.h) / sh.s))));
+    const S = 2 ** Z, f = sh.s * S, ww = Math.max(16, Math.round(sh.w * f)), wh = Math.max(16, Math.round(sh.h * f));
+    if (ww * wh > 1.5e6) return say('The picture is too small on the map to compare. Zoom the map in and try again.');
+    const pc = document.createElement('canvas'); pc.width = ww; pc.height = wh;
+    pc.getContext('2d').drawImage(sh.el.querySelector('img'), 0, 0, ww, wh);
+    const pe = edges(pc.getContext('2d').getImageData(0, 0, ww, wh), ww, wh);
+    let P = [];
+    for (let y = 0; y < wh; y++) for (let x = 0; x < ww; x++) if (pe[y * ww + x]) P.push([x + 0.5 - ww / 2, y + 0.5 - wh / 2]);
+    if (P.length < 60) return say('This picture has too few lines to compare.');
+    for (let i = P.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [P[i], P[j]] = [P[j], P[i]]; }
+    const P1 = P.slice(0, 400), P2 = P.slice(0, 2500), Dp = distMap(pe, ww, wh);
+    const shiftPx = shiftM / mpw * S, cR = L.point(sh.cx * S, sh.cy * S);
+    const half = Math.ceil(Math.hypot(ww, wh) / 2 * (1 + scaleR) + shiftPx + 12);
+    if (half > 1400) return say('The picture is too large on the map to compare at once.');
+    const ox = Math.floor(cR.x - half), oy = Math.floor(cR.y - half), RW = 2 * half, RH = 2 * half;
+    let rd; try { rd = await mapArea(ox, oy, RW, RH, Z); } catch (e) { return say('This map does not allow its pixels to be compared. Switch map.'); }
+    if (fitting !== sh) return;
+    await new Promise(r => setTimeout(r, 0));
+    const re = edges(rd, RW, RH), D = distMap(re, RW, RH), TR = 8, c0x = cR.x - ox, c0y = cR.y - oy;
+    let M = [];                              // the map's line pixels, for comparing in the other direction
+    for (let y = 0; y < RH; y++) for (let x = 0; x < RW; x++) if (re[y * RW + x]) M.push([x + 0.5 - c0x, y + 0.5 - c0y]);
+    for (let i = M.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [M[i], M[j]] = [M[j], M[i]]; }
+    M = M.slice(0, 8000);
+    const score = (Q, dx, dy, k, dt) => {   // average distance from the picture's lines to the map's lines (capped)
+      const a = k * Math.cos(sh.r + dt), b = k * Math.sin(sh.r + dt); let s = 0;
+      for (const [u, v] of Q) { const x = (c0x + dx + a * u - b * v) | 0, y = (c0y + dy + b * u + a * v) | 0;
+        s += x < 0 || y < 0 || x >= RW || y >= RH ? TR : Math.min(TR, D[y * RW + x]); }
+      return s / Q.length;
+    };
+    const back = (dx, dy, k, dt) => {         // average distance from the map's lines (under the picture) to the picture's lines
+      const a = Math.cos(sh.r + dt) / k, b = Math.sin(sh.r + dt) / k; let s = 0, n = 0;
+      for (const [mx, my] of M) { const X = mx - dx, Y = my - dy, x = (a * X + b * Y + ww / 2) | 0, y = (-b * X + a * Y + wh / 2) | 0;
+        if (x < 0 || y < 0 || x >= ww || y >= wh) continue; s += Math.min(TR, Dp[y * ww + x]); n++; }
+      return n > 50 ? s / n : TR;
+    };
+    const both = (dx, dy, k, dt) => (score(P2, dx, dy, k, dt) + back(dx, dy, k, dt)) / 2;   // both directions: no pull toward smaller or larger
+    // coarse search on a grid, then fine search from the best few
+    const nR = narrow ? 5 : 9, nK = narrow ? 5 : 7, step = Math.max(2, shiftPx / (narrow ? 8 : 12)), all = []; let top = [];
+    for (let i = 0; i < nR; i++) { const dt = nR > 1 ? -rotR + 2 * rotR * i / (nR - 1) : 0;
+      for (let j = 0; j < nK; j++) { const k = Math.exp(Math.log(1 + scaleR) * (2 * j / (nK - 1) - 1));
+        for (let dx = -shiftPx; dx <= shiftPx + 1e-9; dx += step) for (let dy = -shiftPx; dy <= shiftPx + 1e-9; dy += step) {
+          const sc = score(P1, dx, dy, k, dt); all.push(sc);
+          if (top.length < 5 || sc < top[4].sc) { top.push({ sc, dx, dy, k, dt }); top.sort((a, b) => a.sc - b.sc); top = top.slice(0, 5); }
+        } } }
+    let best = null;
+    for (const t of top) {
+      let c = { ...t, sc: both(t.dx, t.dy, t.k, t.dt) }, st = { dx: step / 2, dy: step / 2, k: 0.01, dt: 0.004 };
+      for (let it = 0; it < 300 && st.dx > 0.2; it++) {
+        let moved = false;
+        for (const key of ['dx', 'dy', 'k', 'dt']) for (const sgn of [1, -1]) {
+          const n = { ...c }; n[key] += sgn * st[key]; n.sc = both(n.dx, n.dy, n.k, n.dt);
+          if (n.sc < c.sc) { c = n; moved = true; }
+        }
+        if (!moved) for (const key in st) st[key] /= 2;
+      }
+      if (!best || c.sc < best.sc) best = c;
+    }
+    all.sort((a, b) => a - b);
+    const typical = all[all.length >> 1], now = both(0, 0, 1, 0);
+    const quality = (typical - score(P1, best.dx, best.dy, best.k, best.dt)) / typical;               // how much better than a random nearby fit
+    drawDebug(re, RW, RH, P2, c0x, c0y, sh.r, best);
+    // a best fit at the edge of the search range means the true fit was not found inside it
+    const atEdge = Math.abs(best.dx) > 0.9 * shiftPx || Math.abs(best.dy) > 0.9 * shiftPx || Math.abs(best.dt) > 0.9 * rotR
+      || Math.abs(Math.log(best.k)) > 0.9 * Math.log(1 + scaleR);
+    if (quality < 0.12 || atEdge) return say('<b>No better fit found.</b> The lines of the two maps do not match clearly here.'
+      + (mode === 'hand' ? ' Place the picture closer, or match 2 points first.' : ''));
+    const moveM = Math.hypot(best.dx, best.dy) / S * mpw, turnDeg = best.dt * 180 / Math.PI, sizePct = (best.k - 1) * 100;
+    if ((now - best.sc) / now < 0.03 || (moveM < 3 && Math.abs(turnDeg) < 0.3 && Math.abs(sizePct) < 0.5))
+      return say('<b>Your fit already matches the lines well.</b>');
+    sug = { sh, cx: (cR.x + best.dx) / S, cy: (cR.y + best.dy) / S, s: sh.s * best.k, r: sh.r + best.dt };
+    setView('sug');
+    const sure = quality > 0.35 ? 'quite sure' : quality > 0.22 ? 'fairly sure' : 'not very sure';
+    say(`<b>Suggestion:</b> move ${Math.round(moveM)} m, turn ${turnDeg.toFixed(1)}°, size ${sizePct >= 0 ? '+' : ''}${sizePct.toFixed(1)} %. The tool is ${sure} (match ${Math.round(quality * 100)}).`);
+    $('#sugAct').style.display = '';
+  } finally { btn.dataset.busy = ''; sugUI(); }
+}
+function drawDebug(re, RW, RH, P, c0x, c0y, r, best) {
+  const c = $('#dbgC'); c.width = RW; c.height = RH; const cx = c.getContext('2d'), im = cx.createImageData(RW, RH);
+  for (let k = 0; k < RW * RH; k++) { const v = re[k] ? 150 : 255; im.data[4 * k] = im.data[4 * k + 1] = im.data[4 * k + 2] = v; im.data[4 * k + 3] = 255; }
+  cx.putImageData(im, 0, 0);
+  const dots = (col, dx, dy, k, dt) => { cx.fillStyle = col; const a = k * Math.cos(r + dt), b = k * Math.sin(r + dt);
+    for (const [u, v] of P) cx.fillRect(c0x + dx + a * u - b * v - 1, c0y + dy + b * u + a * v - 1, 2, 2); };
+  dots('#1565ff', 0, 0, 1, 0); dots('#d4008a', best.dx, best.dy, best.k, best.dt);
+  $('#dbg').classList.toggle('show', $('#dbgChk').checked);
+}
+$('#dbgChk').onchange = () => $('#dbg').classList.toggle('show', $('#dbgChk').checked && $('#dbgC').width > 0 && !!fitting);
+$('#sugBtn').onclick = () => suggestFit();
+document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => setView(b.dataset.view));
+addEventListener('keydown', e => {
+  if ((e.key === 'c' || e.key === 'C') && sug && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) setView(sugView === 'sug' ? 'mine' : 'sug');
+});
+$('#sugKeep').onclick = clearSug;
+$('#sugUse').onclick = () => {
+  if (!sug || sug.sh !== fitting) return clearSug();
+  const sh = fitting, s2 = { cx: sug.cx, cy: sug.cy, s: sug.s, r: sug.r }; clearSug(); Object.assign(sh, s2);
+  // the matched pins follow the picture, so further points continue from the improved fit
+  sh.pairs.forEach(p => { if (p.map) p.map = fromWorld(corner(sh, p.img[0], p.img[1])); p.guess = null; });
+  clearSug(); solve(sh); render(sh); ptsUpdate(); summary();
+  sugNote = '<b>Suggestion used.</b>'; sugUI();
+};
+
+// ---------- route drawing ----------
+function startDraw() {
+  if (fitting) endFit();
+  drawing = []; map.doubleClickZoom.disable(); map.getContainer().style.cursor = 'crosshair';
+  $('#drawday').textContent = cur.name; $('#drawbar').classList.add('show'); drawRoutes();
+}
+function endDraw(keep) {
+  if (keep && drawing.length > 1) { if (cur.sample) { cur.lines = []; cur.sample = false; } cur.lines.push(drawing); }
+  drawing = null; map.doubleClickZoom.enable(); map.getContainer().style.cursor = '';
+  $('#drawbar').classList.remove('show'); drawRoutes(); ui();
+}
+map.on('click', e => {
+  if (drawing) { drawing.push([e.latlng.lat, e.latlng.lng]); drawRoutes(); return; }
+  if (fitting && mode === 'pts') {
+    const wait = fitting.pairs.find(p => !p.map);
+    if (!wait) { $('#fitMsg').textContent = 'First tap a place on the picture.'; return; }
+    wait.map = e.latlng; wait.guess = null; solve(fitting); ptsUpdate(); renderAll();
+  }
+});
+$('#drawUndo').onclick = () => { drawing.pop(); drawRoutes(); };
+$('#drawDone').onclick = () => endDraw(true);
+$('#drawCancel').onclick = () => endDraw(false);
+function routeLine(ll, faded) {
+  L.polyline(ll, { color: '#fff', weight: 7, opacity: faded ? .4 : .95, interactive: false }).addTo(routeLayer);
+  L.polyline(ll, { color: '#d4008a', weight: 3.5, dashArray: '9 7', opacity: faded ? .45 : 1, interactive: false }).addTo(routeLayer);
+}
+function drawRoutes() {
+  routeLayer.clearLayers();
+  for (const d of days) {
+    if ($('#onlyDay').checked && d !== cur) continue;
+    d.lines.forEach(ll => routeLine(ll, d !== cur));
+    d.points.forEach(p => L.circleMarker([p.lat, p.lng], { radius: 5, color: '#fff', weight: 2, fillColor: '#d4008a', fillOpacity: 1 })
+      .bindTooltip(p.name.slice(0, 12), { permanent: true, direction: 'right', className: 'pt', offset: [6, 0] }).addTo(routeLayer));
+  }
+  if (drawing) { routeLine(drawing, false); drawing.forEach(p => L.circleMarker(p, { radius: 4, color: '#d4008a', fillColor: '#fff', fillOpacity: 1 }).addTo(routeLayer)); }
+}
+function dayBounds(d) { const all = d.lines.flat().concat(d.points.map(p => [p.lat, p.lng])); return all.length ? L.latLngBounds(all) : null; }
+function loadGpx(text) {
+  const x = new DOMParser().parseFromString(text, 'application/xml');
+  const perEl = [...x.querySelectorAll('trkseg, rte')].map(s => [...s.querySelectorAll('trkpt, rtept')].map(p => [+p.getAttribute('lat'), +p.getAttribute('lon')])).filter(l => l.length > 1);
+  const pts = [...x.querySelectorAll('wpt')].map(p => ({ lat: +p.getAttribute('lat'), lng: +p.getAttribute('lon'), name: p.querySelector('name')?.textContent || 'Point' }));
+  if (!perEl.length && !pts.length) return;
+  if (cur.sample) { cur.lines = []; cur.sample = false; }
+  cur.lines.push(...perEl); cur.points.push(...pts);
+  drawRoutes(); const b = dayBounds(cur); if (b) map.fitBounds(b, { padding: [40, 40] }); ui();
+}
+
+// ---------- side panel ----------
+function ui() {
+  $('#days').innerHTML = days.map(d => `
+    <div class="day ${d === cur ? 'on' : ''}" data-day="${d.id}">
+      <div class="dayhead" data-act="sel"><b>${esc(d.name)}</b>
+        <span>${d.shots.length} picture${d.shots.length === 1 ? '' : 's'} · ${d.lines.length} line${d.lines.length === 1 ? '' : 's'}${d.sample ? ' (sample)' : ''}</span></div>
+      ${d !== cur ? '' : `
+      <div class="acts">
+        <button class="small pri" data-act="img">+ Screenshots</button>
+        <button class="small" data-act="draw">Draw route</button>
+        <button class="small" data-act="gpx">Load GPX</button>
+        ${d.lines.length ? '<button class="small" data-act="clr">Clear route</button>' : ''}
+        ${days.length > 1 ? '<button class="small" data-act="del">Delete day</button>' : ''}
+      </div>
+      <ul class="shots">${d.shots.map(s => `
+        <li data-shot="${s.id}"><img src="${s.url}" alt="">
+          <div><div class="nm">${esc(s.name)}</div><div class="st ${s === fitting ? 'fit' : ''}">${s === fitting ? 'Fitting…' : s.placed ? 'Placed' : 'Not placed'}${s.hidden ? ' · hidden' : ''}</div></div>
+          <div class="row"><button class="small" data-act="fit">Fit</button><button class="small" data-act="hide">${s.hidden ? 'Show' : 'Hide'}</button><button class="small" data-act="rm">✕</button></div>
+        </li>`).join('')}</ul>`}
+    </div>`).join('');
+  summary();
+}
+$('#days').addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const d = days.find(x => x.id == b.closest('[data-day]').dataset.day);
+  const li = b.closest('[data-shot]'), sh = li && d.shots.find(s => s.id == li.dataset.shot);
+  switch (b.dataset.act) {
+    case 'sel': if (cur !== d) { if (fitting) endFit(); if (drawing) endDraw(false); cur = d; drawRoutes(); renderAll(); ui(); const bb = dayBounds(d); if (bb) map.fitBounds(bb, { padding: [40, 40] }); } break;
+    case 'img': $('#fImg').click(); break;
+    case 'gpx': $('#fGpx').click(); break;
+    case 'draw': startDraw(); break;
+    case 'clr': d.lines = []; d.points = []; d.sample = false; drawRoutes(); ui(); break;
+    case 'del': d.shots.forEach(s => s.el.remove()); days.splice(days.indexOf(d), 1); cur = days[0]; drawRoutes(); renderAll(); ui(); break;
+    case 'fit': sh.z = zTop++; startFit(sh); break;
+    case 'hide': if (sh === fitting) endFit(true); sh.hidden = !sh.hidden; render(sh); ui(); break;
+    case 'rm': if (sh === fitting) endFit(true); removeShot(sh); break;
+  }
+});
+$('#addDay').onclick = () => { if (fitting) endFit(); const d = { id: nextId++, name: 'Day ' + (days.length + 1), shots: [], lines: [], points: [] }; days.push(d); cur = d; drawRoutes(); renderAll(); ui(); };
+$('#onlyDay').onchange = () => { drawRoutes(); renderAll(); };
+$('#fImg').onchange = e => { enqueue(e.target.files); e.target.value = ''; };
+$('#fGpx').onchange = e => { const f = e.target.files[0]; if (f) f.text().then(loadGpx); e.target.value = ''; };
+
+function summary() {
+  const r5 = n => Math.round(n * 1e5) / 1e5, ll = p => { const g = fromWorld(p); return [r5(g.lat), r5(g.lng)]; };
+  const plan = { days: days.map(d => ({ name: d.name, routeLines: d.lines.map(l => l.length + ' points'), namedPoints: d.points.length,
+    screenshots: d.shots.map(s => ({ name: s.name, pixels: s.w + '×' + s.h,
+      metresPerPixel: Math.round(s.s * mPerWorld(fromWorld(L.point(s.cx, s.cy)).lat) * 100) / 100,
+      placedBy: s.pairs.some(p => p.map) ? done(s).length + ' matched points' : 'hand',
+      turnedDeg: Math.round(s.r * 1800 / Math.PI) / 10,
+      corners: { topLeft: ll(corner(s, 0, 0)), topRight: ll(corner(s, s.w, 0)), bottomRight: ll(corner(s, s.w, s.h)), bottomLeft: ll(corner(s, 0, s.h)) } })) })) };
+  $('#sum').textContent = JSON.stringify(plan, null, 1);
+}
+$('#copy').onclick = () => navigator.clipboard.writeText($('#sum').textContent).catch(() => {});
+
+// ---------- drop and paste ----------
+let dragDepth = 0;
+addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; document.body.classList.add('dragging'); });
+addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); } });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragging'); enqueue(e.dataTransfer.files); });
+addEventListener('paste', e => { const f = [...e.clipboardData.files]; if (f.length) enqueue(f); });
+
+drawRoutes(); ui();
+}
+</script>
+</body>
+</html>
