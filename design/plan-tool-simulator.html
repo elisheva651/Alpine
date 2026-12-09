@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Alpine GPS Plan Tool Simulator</title>
 <!--
-  Prototype of the plan tool (product.md section 6): days, screenshots laid see-through over a
-  live map and fitted by hand (B-49), route drawn on the map. Open this file in a browser; it needs
+  Prototype of the plan tool (product.md section 6): one route for the whole hike, cut into days by
+  days with their own start and end on it (B-56), screenshots laid see-through over a live map and fitted (B-49), route drawn on the map. Open this file in a browser; it needs
   internet for the map. It is a sketch to try the flow, not the real tool.
   Two ways to place a screenshot: "By hand" (drag, pinch, turn) and "By points" (match up to 8 places
   on the picture and on the map; the tool computes position, scale and turn, and checks the taps).
-  Not in this prototype: snapping the route to trails, writing the plan folder.
+  Drawing a route can follow trails (BRouter, OpenStreetMap paths). Not in this prototype: writing the plan folder.
 -->
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
@@ -34,10 +34,28 @@ h1 { font-size: 19px; margin: 0; }
 button, .btn { font: inherit; font-size: 14px; min-height: 38px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line);
                background: var(--panel); color: var(--ink); cursor: pointer; }
 button:hover { border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: default; }
 button.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.small { min-height: 30px; padding: 2px 8px; font-size: 13px; }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.day { border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+.sec { display: grid; gap: 8px; }
+.sec h2 { font-size: 15px; margin: 0; }
+.day { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; cursor: pointer; }
+.day .from { font-size: 13px; color: var(--muted); }
+#days { display: grid; gap: 6px; }
+.stopwrap { background: none; border: 0; }
+.stopic { width: 26px; height: 26px; border-radius: 6px; background: #d4008a; color: #fff; border: 2px solid #fff; box-shadow: 0 1px 5px #0008;
+          font: 700 13px/22px system-ui; text-align: center; cursor: grab; }
+.flag { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; padding: 2px 8px; border-radius: 12px; color: #fff;
+        border: 2px solid #fff; box-shadow: 0 1px 5px #0008; font: 700 12px/16px system-ui; pointer-events: none; }
+.stopic.st { background: #11a050; }
+.day .gap { font-size: 12px; color: var(--muted); font-style: italic; }
+.leaflet-tooltip.stoptip { font: 600 12px system-ui; padding: 2px 6px; }
+#welcome { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 780; display: none; width: min(380px, calc(100% - 24px));
+           background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; box-shadow: 0 6px 24px #0005; }
+#welcome.show { display: block; }
+#welcome ol { margin: 8px 0 10px; padding-left: 20px; display: grid; gap: 4px; font-size: 14px; }
+#addDays { font-size: 13px; display: grid; gap: 2px; }
 .day.on { border-color: var(--accent); background: var(--sel); }
 .dayhead { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .dayhead b { flex: 1; }
@@ -139,22 +157,36 @@ body.dragging .drophint { display: flex; }
 <aside id="side">
   <div>
     <h1>Plan tool — simulator</h1>
-    <p class="note">Add the day's screenshots and place each on the map: by hand (drag and turn it see-through over the map) or by points (match up to 8 places). Drop or paste (Ctrl+V) pictures anywhere, or use the buttons.</p>
+    <p class="note">One route for the whole hike; each day has its own start and end on it. Screenshots are the map of the whole plan, not of a day. Drop or paste (Ctrl+V) pictures or a GPX file anywhere.</p>
   </div>
-  <div id="days"></div>
-  <div class="row"><button id="addDay">+ Add day</button>
-    <label class="chk"><input type="checkbox" id="onlyDay"> Show only the selected day</label></div>
-  <div class="row">
-    <label class="chk">See-through while fitting <input type="range" id="op" min="20" max="100" value="55"></label>
-  </div>
+  <section class="sec">
+    <h2>Route</h2>
+    <p class="note" id="routeInfo"></p>
+    <div class="row"><button class="small pri" id="bDraw">Mark route</button><button class="small" id="bGpx">Load GPX</button>
+      <button class="small" id="bSide">Draw side line</button><button class="small" id="bClr">Clear route</button></div>
+  </section>
+  <section class="sec">
+    <h2>Days</h2>
+    <p class="note" id="daysNote"></p>
+    <div id="days"></div>
+    <div class="row"><button class="small pri" id="addDay">+ Add day</button><button class="small" id="addStop">Mark the days again</button></div>
+  </section>
+  <section class="sec">
+    <h2>Screenshots</h2>
+    <p class="note">Place each on the map: by hand (drag and turn it see-through over the map) or by points (match up to 8 places).</p>
+    <div class="row"><button class="small pri" id="bImg">+ Screenshots</button>
+      <label class="chk">See-through while fitting <input type="range" id="op" min="20" max="100" value="55"></label></div>
+    <ul class="shots" id="shots"></ul>
+  </section>
   <details>
-    <summary>What the plan knows (coordinates)</summary>
-    <p class="note">Every placed screenshot now has a position on Earth: the four corners below. This is what the device needs.</p>
+    <summary>What the plan knows</summary>
+    <p class="note">What the device gets: the route, where each day starts and ends on it, and every placed screenshot's corners on Earth.</p>
     <pre id="sum"></pre>
     <button class="small" id="copy">Copy</button>
   </details>
-  <p class="note">Map: OpenTopoMap, satellite or OpenStreetMap (top right of the map). Magenta dashed line = planned route as the device draws it.
-    Not in this prototype: snapping the route to trails, writing the plan folder.</p>
+  <p class="note">Map: OpenTopoMap or satellite (top right of the map). Green squares = where a day starts, magenta squares = where it ends; grey dotted = route not walked (between days).
+    Magenta dashed = the selected day, as the device draws the active day; grey = the other days; grey dashed = side lines.
+    Drawn routes follow trails using BRouter (brouter.de). Not in this prototype: writing the plan folder.</p>
 </aside>
 
 <main id="mapwrap">
@@ -190,10 +222,26 @@ body.dragging .drophint { display: flex; }
     <div id="pickScroll"><div id="pickWrap"><img id="pickImg" alt=""><div id="pickPins"></div></div></div>
   </div>
   <div class="bar" id="drawbar">
-    <div class="hint"><b>Drawing the route</b> for <span id="drawday"></span>. Tap or click the map to add points; screenshots stay visible under the line.</div>
-    <div class="row"><button class="small" id="drawUndo">Undo point</button><span style="flex:1"></span>
+    <div class="hint"><b>Drawing</b> <span id="drawwhat"></span>.</div>
+    <div class="hint" id="drawHow"></div>
+    <label class="chk"><input type="checkbox" id="snap" checked> Follow trails: the tool finds the path between your taps</label>
+    <div class="row" id="dayBtns"></div>
+    <div class="row"><button class="small" id="drawUndo">Undo point</button><span id="drawMsg" class="hint"></span><span style="flex:1"></span>
       <button class="small" id="drawCancel">Cancel</button><button class="pri" id="drawDone">Finish line</button></div>
   </div>
+  <div class="bar" id="addbar">
+    <div class="hint" id="addTitle"></div>
+    <div id="addDays"></div>
+    <div class="row"><span id="addMsg" class="hint"></span><span style="flex:1"></span>
+      <button class="small" id="addAlt"></button><button class="small" id="addUndo">Undo last</button>
+      <button class="small" id="addCancel">Cancel</button><button class="pri" id="addDone">Done</button></div>
+  </div>
+  <div id="welcome"><b>Start here</b>
+    <ol><li>Go to the hike area: search a place (top left) or press ◎ Me.</li>
+      <li>Add screenshots and place them on the map.</li>
+      <li>Press <i>Mark route</i> and tap the start, each junction where you choose a way, and the end; the line follows the trails.
+        At the first and last point of each day, press <i>Day starts here</i> or <i>Day ends here</i>. Or load a GPX file.</li></ol>
+    <button class="small" id="welX">OK</button></div>
   <div id="viewBadge"></div>
   <div id="dbg"><div class="hint">Grey: lines found on the tool's map. Blue: the picture's lines where it sits now.
     Magenta: where the suggestion would put them.</div><canvas id="dbgC"></canvas></div>
@@ -217,23 +265,22 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 // ---------- map ----------
-const map = L.map('map', { zoomAnimation: false, markerZoomAnimation: false, maxZoom: 19 }).setView([46.655, 8.04], 14);
+const map = L.map('map', { zoomAnimation: false, markerZoomAnimation: false, maxZoom: 19 }).setView([35, 15], 3);   // the first time: zoomed out, the user goes to the hike area
 const layers = {
   // crossOrigin: the page may read the tiles' pixels, which the fit suggestion needs
   'OpenTopoMap': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { maxNativeZoom: 17, maxZoom: 19, crossOrigin: 'anonymous',
     attribution: '© OpenStreetMap contributors, SRTM | © OpenTopoMap (CC-BY-SA)' }),
   'Satellite': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 19, maxZoom: 19,
     crossOrigin: 'anonymous', attribution: 'Imagery © Esri' }),
-  'OpenStreetMap': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxNativeZoom: 19, maxZoom: 19, crossOrigin: 'anonymous',
-    attribution: '© OpenStreetMap contributors' }),
 };
 layers.OpenTopoMap.addTo(map);
 let baseLayer = layers.OpenTopoMap;
 map.on('baselayerchange', e => { baseLayer = e.layer; });
 
-// Start where the user last worked (kept in this browser); the first time, at the sample route.
-try { const v = JSON.parse(localStorage.getItem('planToolView')); if (v) map.setView([v.lat, v.lng], v.z); } catch (e) {}
-map.on('moveend', () => { try { const c = map.getCenter(); localStorage.setItem('planToolView', JSON.stringify({ lat: c.lat, lng: c.lng, z: map.getZoom() })); } catch (e) {} });
+// Start where the user last worked (kept in this browser). The key changed when the sample route was removed,
+// so the old view of the sample route is not reused.
+try { const v = JSON.parse(localStorage.getItem('planToolArea')); if (v) map.setView([v.lat, v.lng], v.z); } catch (e) {}
+map.on('moveend', () => { try { const c = map.getCenter(); localStorage.setItem('planToolArea', JSON.stringify({ lat: c.lat, lng: c.lng, z: map.getZoom() })); } catch (e) {} });
 
 // Place search (OpenStreetMap Nominatim: free, search on Enter only, at most 1 request a second) and "my location".
 const Search = L.Control.extend({ options: { position: 'topleft' }, onAdd() {
@@ -278,9 +325,12 @@ const outline = L.polygon([], { color: '#d4008a', weight: 2, dashArray: '4 4', f
 
 // ---------- data ----------
 let nextId = 1, zTop = 1;
-const days = [{ id: nextId++, name: 'Day 1', shots: [], points: [],
-  lines: [[[46.6596,8.0546],[46.6612,8.0497],[46.6631,8.0441],[46.6655,8.0372],[46.6679,8.0302],[46.6694,8.0241]]], sample: true }];
-let cur = days[0], fitting = null, drawing = null, queue = [];
+// B-56: a plan holds one continuous route (lat, lng, height or null), side lines, named points, the days and the
+// screenshots. A day is a stretch of the route with its own start and end (metres from the route's start). A day
+// usually starts where the one before ended; when it starts later, the stretch between is not walked (bus, cable car).
+// Screenshots belong to the whole plan, not to a day. The tool opens with an empty plan.
+const plan = { route: [], sides: [], points: [], days: [], shots: [] };
+let curDay = 0, fitting = null, drawing = null, queue = [], routeMsg = '';
 let mode = 'hand', pickZoom = 1;                     // how the screenshot being placed is fitted
 const pins = L.layerGroup().addTo(map);
 const mPerWorld = lat => 40075016.686 * Math.cos(lat * Math.PI / 180) / 256;   // metres per zoom-0 world pixel
@@ -299,7 +349,7 @@ function xform(sh, m0, m1, k, dt) {   // scale k and turn dt about world point m
 }
 function render(sh) {
   const waiting = sh === fitting && mode === 'pts' && !sh.placed && done(sh).length < 2;
-  const vis = !sh.hidden && !waiting && (!$('#onlyDay').checked || sh.day === cur);
+  const vis = !sh.hidden && !waiting;
   if (sh === fitting && !vis) outline.setLatLngs([]);
   sh.el.style.display = vis ? '' : 'none';
   if (!vis) return;
@@ -318,7 +368,7 @@ function render(sh) {
     outline.setLatLngs([[0,0],[sh.w,0],[sh.w,sh.h],[0,sh.h]].map(([x, y]) => fromWorld(corner(P, x, y))));
   }
 }
-const renderAll = () => days.forEach(d => d.shots.forEach(render));
+const renderAll = () => plan.shots.forEach(render);
 map.on('zoom zoomend viewreset moveend', renderAll);
 
 // ---------- adding screenshots ----------
@@ -355,7 +405,9 @@ function drawCrop() {
   cx.strokeStyle = '#fff'; cx.lineWidth = 2; cx.strokeRect(r.x, r.y, r.w, r.h);
 }
 const normRect = r => ({ x: Math.min(r.x0, r.x1), y: Math.min(r.y0, r.y1), w: Math.abs(r.x1 - r.x0), h: Math.abs(r.y1 - r.y0) });
-const canvasPt = e => { const b = cc.getBoundingClientRect(); return [(e.clientX - b.left) * cc.width / b.width, (e.clientY - b.top) * cc.height / b.height]; };
+// Kept inside the picture: a frame dragged past its edge would add an empty strip, which turns black when saved as JPEG
+const clampTo = (v, max) => Math.max(0, Math.min(max, v));
+const canvasPt = e => { const b = cc.getBoundingClientRect(); return [clampTo((e.clientX - b.left) * cc.width / b.width, cc.width), clampTo((e.clientY - b.top) * cc.height / b.height, cc.height)]; };
 cc.addEventListener('pointerdown', e => { cc.setPointerCapture(e.pointerId); const [x, y] = canvasPt(e); rect = { x0: x, y0: y, x1: x, y1: y }; });
 cc.addEventListener('pointermove', e => { if (!rect || !cc.hasPointerCapture(e.pointerId)) return; [rect.x1, rect.y1] = canvasPt(e); drawCrop(); });
 function finishCrop(useRect) {
@@ -373,13 +425,13 @@ $('#cropSkip').onclick = () => { $('#crop').classList.remove('show'); nextInQueu
 function placeShot(url, w, h, name) {   // appears in the middle of what the user is looking at; the map does not jump
   const size = map.getSize(), zs = map.getZoomScale(map.getZoom(), 0);
   const c = toWorld(size.divideBy(2));
-  const sh = { id: nextId++, day: cur, name, url, w, h, cx: c.x, cy: c.y, r: 0, z: zTop++, hidden: false, placed: false, pairs: [],
+  const sh = { id: nextId++, name, url, w, h, cx: c.x, cy: c.y, r: 0, z: zTop++, hidden: false, placed: false, pairs: [],
                s: Math.min(size.x * 0.6 / w, size.y * 0.6 / h) / zs };
   sh.el = document.createElement('div'); sh.el.className = 'shot';
   sh.el.style.width = w + 'px'; sh.el.style.height = h + 'px';
   sh.el.innerHTML = `<img src="${url}" alt="">`;
   shotPane.appendChild(sh.el); bindShot(sh);
-  cur.shots.push(sh); startFit(sh);
+  plan.shots.push(sh); startFit(sh);
 }
 
 // ---------- fitting by hand ----------
@@ -387,6 +439,7 @@ const handle = document.createElement('div'); handle.className = 'handle'; shotP
 L.DomEvent.disableClickPropagation(handle);
 function startFit(sh, m = mode) {
   if (drawing) endDraw(false);
+  if (adding) endAdd();
   clearSug();
   if (fitting && fitting !== sh) fitting.el.classList.remove('fitting');
   fitting = sh; mode = m; sh.hidden = false;
@@ -581,10 +634,10 @@ document.querySelectorAll('[data-rot]').forEach(b => b.onclick = () => {
 });
 $('#level').onclick = () => { clearSug(); fitting.r = 0; render(fitting); summary(); };
 $('#here').onclick = () => { clearSug(); const c = toWorld(map.getSize().divideBy(2)); fitting.cx = c.x; fitting.cy = c.y; render(fitting); summary(); };
-$('#fitDone').onclick = endFit;
+$('#fitDone').onclick = () => endFit(false);
 $('#fitDel').onclick = () => { const sh = fitting; endFit(true); removeShot(sh); };
 $('#op').oninput = renderAll;
-function removeShot(sh) { sh.el.remove(); sh.day.shots = sh.day.shots.filter(x => x !== sh); ui(); }
+function removeShot(sh) { sh.el.remove(); plan.shots = plan.shots.filter(x => x !== sh); ui(); }
 
 // ---------- fit suggestion: compare the lines of the picture with the lines of the tool's map ----------
 // Both images are reduced to their lines (edges), ignoring colour. The tool then tries small changes of position,
@@ -671,7 +724,7 @@ async function suggestFit() {
   say('Comparing the lines of both maps…');
   try {
     // a satellite photo has edges (trees, rock, shadow) but no map lines: comparing gives confident wrong answers
-    if (baseLayer === layers.Satellite) return say('Comparing works only against a drawn map. Switch to OpenTopoMap or OpenStreetMap.');
+    if (baseLayer === layers.Satellite) return say('Comparing works only against a drawn map. Switch to OpenTopoMap.');
     const narrow = mode === 'pts' && done(sh).length >= 2;      // 2 points fix size and turn well: search close by
     const lat = fromWorld(L.point(sh.cx, sh.cy)).lat, mpw = mPerWorld(lat);
     const shiftM = narrow ? 80 : 400, scaleR = narrow ? 0.05 : 0.2, rotR = (narrow ? 4 : 12) * Math.PI / 180;
@@ -778,105 +831,495 @@ $('#sugUse').onclick = () => {
   sugNote = '<b>Suggestion used.</b>'; sugUI();
 };
 
-// ---------- route drawing ----------
-function startDraw() {
-  if (fitting) endFit();
-  drawing = []; map.doubleClickZoom.disable(); map.getContainer().style.cursor = 'crosshair';
-  $('#drawday').textContent = cur.name; $('#drawbar').classList.add('show'); drawRoutes();
+// ---------- the route and its days (B-56) ----------
+const MIN_DAY = 100;                      // metres: no day shorter than this
+const LL = p => L.latLng(p[0], p[1]);
+const km = m => (m / 1000).toFixed(1) + ' km';
+let cum = [0];                            // metres along the route at each route point
+const total = () => cum[cum.length - 1] || 0;
+const hasHeights = () => plan.route.length > 1 && plan.route.every(p => p[2] != null);
+function nearestM(lat, lng) {             // the nearest place on the route: distance along it, and how far off it is (m)
+  const k = Math.cos(lat * Math.PI / 180) * 111320, P = p => [(p[1] - lng) * k, (p[0] - lat) * 110540];
+  let best = null;
+  for (let i = 1; i < plan.route.length; i++) {
+    const [ax, ay] = P(plan.route[i - 1]), [bx, by] = P(plan.route[i]), vx = bx - ax, vy = by - ay, l2 = vx * vx + vy * vy || 1;
+    const f = Math.max(0, Math.min(1, -(ax * vx + ay * vy) / l2)), off = Math.hypot(ax + vx * f, ay + vy * f);
+    if (!best || off < best.off) best = { off, d: cum[i - 1] + f * (cum[i] - cum[i - 1]) };
+  }
+  return best;
 }
+function measure() {
+  cum = [0];
+  for (let i = 1; i < plan.route.length; i++) cum.push(cum[i - 1] + LL(plan.route[i - 1]).distanceTo(LL(plan.route[i])));
+  plan.points.forEach(p => { const n = nearestM(p.lat, p.lng); p.d = n && n.off < 150 ? n.d : null; });   // a point counts as on the route within 150 m
+  plan.days = plan.days.map(d => ({ a: Math.max(0, d.a), b: Math.min(total(), d.b) })).filter(d => d.b - d.a >= MIN_DAY);
+  if (plan.route.length > 1 && !plan.days.length && !adding) plan.days = [{ a: 0, b: total() }];   // a new route is one day
+}
+function at(d) {                          // [lat, lng, height] at distance d along the route
+  let i = 1; while (i < cum.length - 1 && cum[i] < d) i++;
+  const a = plan.route[i - 1], b = plan.route[i], f = Math.max(0, Math.min(1, (d - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1)));
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] == null || b[2] == null ? null : a[2] + (b[2] - a[2]) * f];
+}
+function part(d0, d1) { const out = [at(d0)]; plan.route.forEach((p, i) => { if (cum[i] > d0 && cum[i] < d1) out.push(p); }); out.push(at(d1)); return out; }
+function climb(d0, d1) {                  // height gain and loss, or null when the route has no heights there
+  const p = part(d0, d1); let up = 0, down = 0;
+  for (let i = 1; i < p.length; i++) { if (p[i][2] == null || p[i - 1][2] == null) return null; const dh = p[i][2] - p[i - 1][2]; if (dh > 0) up += dh; else down -= dh; }
+  return { up, down };
+}
+const hm = c => c ? '↑' + Math.round(c.up) + ' m ↓' + Math.round(c.down) + ' m' : 'no heights in the route';
+const dayCount = () => plan.days.length;
+const dayRange = k => [plan.days[k].a, plan.days[k].b];
+function placeName(d) {
+  const p = plan.points.find(p => p.d != null && Math.abs(p.d - d) < 60); if (p) return p.name;
+  if (d < 1) return 'route start'; if (d > total() - 1) return 'route end';
+  return km(d) + ' along the route';
+}
+function snapD(latlng, d) {               // a place within 18 px of a named point, a day's start or end, or a route end snaps to it
+  const q = map.latLngToContainerPoint(latlng);
+  const marks = [0, total(), ...plan.points.filter(p => p.d != null).map(p => p.d), ...plan.days.flatMap(x => [x.a, x.b])];
+  if (adding && adding.seq && adding.a != null) marks.push(adding.a);
+  for (const m of marks) if (map.latLngToContainerPoint(LL(at(m))).distanceTo(q) < 18) return m;
+  return d;
+}
+
+// ---------- drawing a route or a side line ----------
+function startDraw(kind, newDay) {          // newDay: "Add day" — the new day starts at the route's end unless the user moves it
+  if (fitting) endFit(); if (adding) endAdd();
+  const extend = kind === 'route' && plan.route.length > 1;
+  const firstDay = !!newDay && kind === 'route' && !extend;   // 'Add day' with no route yet: the first tap is where Day 1 starts
+  newDay = !!newDay && extend;
+  drawing = extend ? [plan.route[plan.route.length - 1].slice(0, 2)] : [];   // more route starts from the route's end
+  drawing.kind = kind; drawing.extend = extend; drawing.marks = newDay ? [{ tap: 0, start: true }] : []; drawing.segs = []; drawing.busy = 0; drawing.msg = '';
+  drawing.firstDay = firstDay;
+  drawing.jump = false;                      // true: the next tap is where the new day starts, joined straight (not walked)
+  map.doubleClickZoom.disable(); map.getContainer().style.cursor = 'crosshair';
+  $('#drawwhat').textContent = kind === 'side' ? 'a side line (a variant or a side trip)'
+    : firstDay ? 'Day 1, from where it starts' : newDay ? 'Day ' + (plan.days.length + 1) + ', on from the end of the route' : extend ? 'more route, from its end' : 'the route, from start to finish';
+  $('#drawbar').classList.add('show'); $('#welcome').classList.remove('show'); drawUI();
+}
+// Follow trails: between two taps the tool asks BRouter (a free route planner on OpenStreetMap paths, hiking profile)
+// for the way along the trails, with heights. Where it finds none, or "Follow trails" is off, the two taps are joined
+// straight. So the user taps only the start, each junction where they choose a way, and the end.
+async function trailBetween(a, b) {
+  const r = await fetch('https://brouter.de/brouter?lonlats=' + a[1] + ',' + a[0] + '|' + b[1] + ',' + b[0]
+                        + '&profile=hiking-mountain&alternativeidx=0&format=geojson');
+  const j = JSON.parse(await r.text());   // when no way is found the answer is plain text, and this throws
+  return j.features[0].geometry.coordinates.map(c => [c[1], c[0], c[2] == null ? null : c[2]]);
+}
+function addTap(ll) {
+  const D = drawing; D.push(ll); D.msg = '';
+  if (D.firstDay && D.length === 1) D.marks = [{ tap: 0, start: true }];
+  const i = D.length - 2;
+  if (i >= 0) {
+    const a = D[i], b = D[i + 1], straight = [[a[0], a[1], null], [b[0], b[1], null]];
+    if (D.jump) { D.jump = false; D.segs[i] = straight; D.marks.push({ tap: i + 1, start: true }); }   // the day starts here; the way to it is not walked
+    else if (!$('#snap').checked) D.segs[i] = straight;
+    else {
+      D.segs[i] = null; D.busy++;           // drawn grey and dotted until the answer comes
+      trailBetween(a, b).then(seg => seg, () => null).then(seg => {
+        D.busy--;
+        if (D[i] === a && D[i + 1] === b) {  // not undone meanwhile
+          D.segs[i] = seg || straight;
+          if (!seg) D.msg = `No trail found between points ${i + 1} and ${i + 2}: joined straight. Undo, and tap closer to the trail.`;
+        }
+        if (drawing !== D) return;
+        if (D.finish && !D.busy) endDraw(true); else drawUI();
+      });
+    }
+  }
+  drawUI();
+}
+function drawnPath(D) {                   // the line as drawn so far: the trail pieces joined, or straight where none
+  if (D.length < 2) return D.map(p => [p[0], p[1], null]);
+  const out = []; out.taps = [0];          // out.taps[k]: where tap k lies in the line
+  for (let i = 0; i < D.length - 1; i++) {
+    const sg = D.segs[i] || [[D[i][0], D[i][1], null], [D[i + 1][0], D[i + 1][1], null]];
+    out.push(...(out.length ? sg.slice(1) : sg)); out.taps.push(out.length - 1);
+  }
+  return out;
+}
+function drawUI() {
+  const D = drawing; if (!D) return;
+  $('#drawHow').textContent = D.jump ? '' : $('#snap').checked
+    ? (D.length - (D.extend ? 1 : 0) ? 'Tap the next point: where you choose a way at a junction, or the end. The line follows the trails between your taps; if it takes another way than you meant, undo and tap a point on your way.'
+       : D.extend ? 'The line goes on from the end of the route. Tap only where you choose a way at a junction, and the end: the line follows the trails between your taps.'
+                  : (D.firstDay ? 'Tap where Day 1 starts. Then' : 'Tap where the route starts. Then') + ' tap only where you choose a way at a junction, and the end: the line follows the trails between your taps.')
+    : 'Tap the map along the trail; the taps are joined with straight lines.';
+  $('#drawMsg').textContent = D.busy ? 'Finding the trail…' : D.msg;
+  dayButtons(); drawRoutes();
+}
+// Day marks while marking the route: the user taps a point, then may make it the start or the end of a day.
+function drawMarks(D) {                    // each mark with its day number, and the day still open (started, not ended)
+  let n = (D.extend ? plan.days.length : 0) + 1, open = null;
+  const out = D.marks.map(m => { const r = { ...m, n }; if (m.start) open = r; else { open = null; n++; } return r; });
+  return { list: out, n, open };
+}
+function dayButtons() {
+  const D = drawing, el = $('#dayBtns');
+  const last = D.length - 1, mine = D.length - (D.extend ? 1 : 0);
+  if (D.kind !== 'route' || !D.length) { el.innerHTML = ''; return; }
+  const { n, open } = drawMarks(D), here = D.marks.some(m => m.tap === last);
+  if (!mine) {                               // more route, nothing tapped yet: the only point is the route's end
+    el.innerHTML = D.jump
+      ? `<span class="hint"><b>Tap where Day ${n} starts.</b> The stretch from the route's end to it counts as not walked (bus, cable car).</span>
+         <button class="small" data-dm="s">Day ${n} starts at the route's end instead</button>`
+      : here ? `<span class="hint"><b>Day ${n} starts at the route's end.</b></span><button class="small" data-dm="j">Day ${n} starts somewhere else</button>
+                <button class="small" data-dm="x">No new day: the last day goes on</button>`
+             : `<span class="hint">The route's end:</span><button class="small" data-dm="s">Day ${n} starts here</button>
+                <button class="small" data-dm="j">Day ${n} starts somewhere else</button>`;
+    return;
+  }
+  let b = '';
+  if (!open) b += `<button class="small" data-dm="s">Day ${n} starts here</button>`;
+  else if (open.tap !== last) b += `<button class="small" data-dm="e">Day ${n} ends here</button><button class="small" data-dm="es">Day ${n} ends, Day ${n + 1} starts here</button>`;
+  if (here) b += `<button class="small" data-dm="x">Not a day start or end</button>`;
+  el.innerHTML = `<span class="hint">The point you just tapped:</span>` + b;
+}
+$('#dayBtns').addEventListener('click', e => {
+  const t = e.target.closest('[data-dm]'), D = drawing; if (!t || !D) return;
+  const tap = D.length - 1, k = t.dataset.dm;
+  D.jump = k === 'j';
+  if (k === 'x' || k === 'j') D.marks = D.marks.filter(m => m.tap !== tap);
+  if (k === 'e' || k === 'es') D.marks.push({ tap, start: false });
+  if (k === 's' || k === 'es') D.marks.push({ tap, start: true });
+  drawUI();
+});
+$('#snap').onchange = drawUI;
 function endDraw(keep) {
-  if (keep && drawing.length > 1) { if (cur.sample) { cur.lines = []; cur.sample = false; } cur.lines.push(drawing); }
+  if (keep && drawing.busy) { drawing.finish = true; $('#drawMsg').textContent = 'Finding the trail… the line is finished when it is found.'; return; }
+  const path = drawnPath(drawing), pts = drawing.extend ? path.slice(1) : path;
+  if (keep && drawing.length >= 2) {
+    if (drawing.kind === 'side') plan.sides.push(path.map(p => [p[0], p[1]]));
+    else {
+      const was = total(), last = plan.days[plan.days.length - 1], offset = drawing.extend ? plan.route.length - 1 : 0;
+      plan.route = plan.route.concat(pts);   // heights come with the trail pieces; straight pieces have none
+      routeMsg = ''; measure();
+      if (drawing.marks.length) {            // the day marks become days; a day left open ends at the route's end
+        const dAt = k => cum[offset + path.taps[k]], nd = []; let a = null;
+        drawing.marks.forEach(m => { if (m.start) a = dAt(m.tap); else if (a != null) { nd.push({ a, b: dAt(m.tap) }); a = null; } });
+        if (a != null) nd.push({ a, b: total() });
+        plan.days = (drawing.extend ? plan.days : []).concat(nd); measure();
+      } else if (drawing.extend && last && last.b >= was - 1) last.b = total();   // the last day ended at the route's end: it still does
+    }
+  }
   drawing = null; map.doubleClickZoom.enable(); map.getContainer().style.cursor = '';
   $('#drawbar').classList.remove('show'); drawRoutes(); ui();
 }
+$('#drawUndo').onclick = () => { const D = drawing; if (D.length > (D.extend ? 1 : 0)) { D.pop(); D.segs.length = Math.max(0, D.length - 1); D.marks = D.marks.filter(m => m.tap < D.length); D.msg = ''; } drawUI(); };
+$('#drawDone').onclick = () => endDraw(true);
+$('#drawCancel').onclick = () => endDraw(false);
+
+// ---------- marking the days ----------
+// "Mark the days again" (for a loaded route) asks for each day in turn: where it starts, then where it ends. A day can start where the one before
+// ended (one tap on the same place, or the button) or later; it never starts before the day before ends.
+let adding = null;   // marking all days: { seq: true, old, step: 'start' | 'end', a }; moving one mark: { k, end }
+const ghost = L.circleMarker([0, 0], { radius: 7, color: '#fff', weight: 3, fillColor: '#d4008a', fillOpacity: 1, interactive: false })
+  .bindTooltip('', { permanent: true, direction: 'top', offset: [0, -8] });
+function startMark() {
+  if (plan.route.length < 2) return;
+  stopModes();
+  adding = { seq: true, old: plan.days.map(d => ({ ...d })), step: 'start', a: null };
+  plan.days = []; curDay = 0; beginMark();
+}
+// "+ Add day": one more day after the last. Where route is left after the last day, the user taps the new day's start and
+// end on it; where the last day ends at the route's end, the route is marked further, with the new day starting there.
+function addDay() {
+  if (plan.route.length < 2) return startDraw('route', true);
+  const D = plan.days, last = D[D.length - 1];
+  if (last && last.b > total() - MIN_DAY) return startDraw('route', true);
+  stopModes();
+  adding = { seq: true, old: D.map(d => ({ ...d })), base: D.length, step: 'start', a: null };
+  curDay = Math.max(0, D.length - 1); beginMark();
+}
+function startMove(k, end) { stopModes(); adding = { k, end }; curDay = k; beginMark(); }
+function stopModes() { if (fitting) endFit(); if (drawing) endDraw(false); if (adding) endAdd(true); }
+function beginMark() {
+  map.getContainer().style.cursor = 'crosshair'; $('#addMsg').textContent = ''; $('#addbar').classList.add('show');
+  $('#welcome').classList.remove('show'); drawRoutes(); ui(); addUI();
+}
+function endAdd(cancel = true) {
+  if (!adding) return;
+  const A = adding; adding = null;
+  if (A.seq) {
+    if (cancel) plan.days = A.old;
+    else if (A.step === 'end' && total() - A.a >= MIN_DAY) plan.days.push({ a: A.a, b: total() });   // Done before the last end: it ends at the route's end
+    if (!plan.days.length) plan.days = A.old.length ? A.old : [{ a: 0, b: total() }];
+  }
+  ghost.remove(); map.getContainer().style.cursor = ''; $('#addbar').classList.remove('show'); drawRoutes(); ui();
+}
+function limits() {                       // where the next tap may go, along the route
+  const D = plan.days, A = adding;
+  if (A.seq) {
+    const n = D.length;
+    return A.step === 'start'
+      ? { lo: n ? D[n - 1].b : 0, hi: total() - MIN_DAY, low: `Day ${n + 1} cannot start before Day ${n} ends.`, high: 'Too close to the end of the route for another day.' }
+      : { lo: A.a + MIN_DAY, hi: total(), low: `Day ${n + 1} must end after it starts, further along the route.`, high: '' };
+  }
+  const k = A.k;
+  return A.end
+    ? { lo: D[k].a + MIN_DAY, hi: k < D.length - 1 ? D[k + 1].a : total(), low: `Day ${k + 1} must end after it starts.`, high: `Day ${k + 1} cannot end after Day ${k + 2} starts.` }
+    : { lo: k ? D[k - 1].b : 0, hi: D[k].b - MIN_DAY, low: `Day ${k + 1} cannot start before Day ${k} ends.`, high: `Day ${k + 1} must start before it ends.` };
+}
+function markTap(d) {
+  const L0 = limits();
+  if (d < L0.lo - 0.5) return void ($('#addMsg').textContent = L0.low);
+  if (d > L0.hi + 0.5) return void ($('#addMsg').textContent = L0.high);
+  d = Math.max(L0.lo, Math.min(L0.hi, d));
+  const A = adding, D = plan.days;
+  $('#addMsg').textContent = '';
+  if (A.seq) {
+    if (A.step === 'start') { A.a = d; A.step = 'end'; }
+    else { D.push({ a: A.a, b: d }); A.a = null; A.step = 'start'; curDay = D.length - 1;
+           if (d > total() - MIN_DAY) return endAdd(false); }   // reached the route's end: all days marked
+  } else {
+    D[A.k][A.end ? 'b' : 'a'] = d;
+    return endAdd(false);
+  }
+  drawRoutes(); ui(); addUI();
+}
+function addUI() {
+  if (!adding) return;
+  const A = adding, D = plan.days, n = D.length;
+  let title, alt = null;
+  if (A.seq && A.step === 'start') {
+    title = n ? `<b>Tap where Day ${n + 1} starts</b>, or press <b>Done</b> if Day ${n} was the last day. If Day ${n + 1} starts further on than Day ${n} ended, the stretch between counts as not walked (bus, cable car).`
+              : `<b>Tap where Day 1 starts.</b> Tap on the route line; near a named point or another mark the tap snaps to it.`;
+    alt = n ? (D[n - 1].b <= total() - MIN_DAY ? [`Day ${n + 1} starts where Day ${n} ends`, D[n - 1].b] : null) : ['Day 1 starts at the route start', 0];
+  } else if (A.seq) {
+    title = `<b>Tap where Day ${n + 1} ends.</b>`;
+    alt = ['Day ' + (n + 1) + ' ends at the route end', total()];
+  } else title = `<b>Moving the ${A.end ? 'end' : 'start'} of Day ${A.k + 1}.</b> Tap the route where Day ${A.k + 1} should ${A.end ? 'end' : 'start'}.`;
+  $('#addTitle').innerHTML = title;
+  const rows = D.map((x, j) => `<div>Day ${j + 1}: ${esc(placeName(x.a))} → ${esc(placeName(x.b))}, ${km(x.b - x.a)}</div>`);
+  if (A.seq && A.a != null) rows.push(`<div>Day ${n + 1}: ${esc(placeName(A.a))} → ?</div>`);
+  $('#addDays').innerHTML = rows.join('');
+  const b = $('#addAlt'); b.style.display = alt ? '' : 'none';
+  if (alt) { b.textContent = alt[0]; b.onclick = () => markTap(alt[1]); }
+  $('#addUndo').style.display = A.seq && (n > (A.base || 0) || A.a != null) ? '' : 'none';
+  $('#addDone').style.display = A.seq && (n || A.a != null) ? '' : 'none';
+}
+function onRoute(latlng) {                 // the place on the route under a tap, or null if the tap is not near the route
+  const n = nearestM(latlng.lat, latlng.lng); if (!n) return null;
+  const px = map.latLngToContainerPoint(LL(at(n.d))).distanceTo(map.latLngToContainerPoint(latlng));
+  const d = snapD(latlng, n.d);
+  return px < 40 || d !== n.d ? d : null;
+}
+map.on('mousemove', e => {
+  if (!adding) return;
+  const d = onRoute(e.latlng); if (d == null) { ghost.remove(); return; }
+  const A = adding, k = A.seq ? plan.days.length : A.k, isEnd = A.seq ? A.step === 'end' : A.end;
+  const a = A.seq ? A.a : plan.days[k].a, L0 = limits(), ok = d >= L0.lo - 0.5 && d <= L0.hi + 0.5;
+  ghost.setStyle({ fillColor: isEnd ? '#d4008a' : '#11a050' }).setLatLng(LL(at(d))).addTo(map);
+  ghost.setTooltipContent(!ok ? 'Not here: ' + (d < L0.lo ? L0.low : L0.high)
+    : 'Day ' + (k + 1) + (isEnd ? ' ends' : ' starts') + ' here: ' + esc(placeName(d))
+      + (isEnd ? ' · Day ' + (k + 1) + ' would be ' + km(d - a) + (hasHeights() ? ', ' + hm(climb(a, d)) : '') : ''));
+});
+$('#addCancel').onclick = () => endAdd(true);
+$('#addDone').onclick = () => endAdd(false);
+$('#addUndo').onclick = () => {
+  const A = adding; if (!A || !A.seq) return;
+  if (A.step === 'end') { A.a = null; A.step = 'start'; }
+  else if (plan.days.length > (A.base || 0)) { A.a = plan.days.pop().a; A.step = 'end'; }   // never the days that were there before "Add day"
+  $('#addMsg').textContent = ''; drawRoutes(); ui(); addUI();
+};
+
 map.on('click', e => {
-  if (drawing) { drawing.push([e.latlng.lat, e.latlng.lng]); drawRoutes(); return; }
+  if (drawing) { addTap([e.latlng.lat, e.latlng.lng]); return; }
+  if (adding) {
+    const d = onRoute(e.latlng);
+    if (d == null) { $('#addMsg').textContent = 'Tap on the route line itself.'; return; }
+    markTap(d); return;
+  }
   if (fitting && mode === 'pts') {
     const wait = fitting.pairs.find(p => !p.map);
     if (!wait) { $('#fitMsg').textContent = 'First tap a place on the picture.'; return; }
     wait.map = e.latlng; wait.guess = null; solve(fitting); ptsUpdate(); renderAll();
   }
 });
-$('#drawUndo').onclick = () => { drawing.pop(); drawRoutes(); };
-$('#drawDone').onclick = () => endDraw(true);
-$('#drawCancel').onclick = () => endDraw(false);
-function routeLine(ll, faded) {
-  L.polyline(ll, { color: '#fff', weight: 7, opacity: faded ? .4 : .95, interactive: false }).addTo(routeLayer);
-  L.polyline(ll, { color: '#d4008a', weight: 3.5, dashArray: '9 7', opacity: faded ? .45 : 1, interactive: false }).addTo(routeLayer);
+
+// ---------- drawing the plan on the map ----------
+const stopLayer = L.layerGroup().addTo(map);
+function line(ll, style) {
+  const pts = ll.map(p => [p[0], p[1]]);
+  L.polyline(pts, { color: '#fff', weight: style === 'on' ? 7 : style === 'gap' ? 4 : 5, opacity: .9, interactive: false }).addTo(routeLayer);
+  L.polyline(pts, style === 'on' ? { color: '#d4008a', weight: 3.5, dashArray: '9 7', interactive: false }
+                : style === 'gap' ? { color: '#6b737a', weight: 2, dashArray: '2 6', interactive: false }
+                : { color: '#6b737a', weight: 2.5, dashArray: style === 'side' ? '5 5' : null, interactive: false }).addTo(routeLayer);
 }
-function drawRoutes() {
+function drawLines() {
   routeLayer.clearLayers();
-  for (const d of days) {
-    if ($('#onlyDay').checked && d !== cur) continue;
-    d.lines.forEach(ll => routeLine(ll, d !== cur));
-    d.points.forEach(p => L.circleMarker([p.lat, p.lng], { radius: 5, color: '#fff', weight: 2, fillColor: '#d4008a', fillOpacity: 1 })
-      .bindTooltip(p.name.slice(0, 12), { permanent: true, direction: 'right', className: 'pt', offset: [6, 0] }).addTo(routeLayer));
+  plan.sides.forEach(l => line(l, 'side'));
+  if (plan.route.length > 1) {
+    let p = 0;                            // stretches outside every day: not walked
+    plan.days.forEach(x => { if (x.a > p + 0.5) line(part(p, x.a), 'gap'); p = x.b; });
+    if (total() > p + 0.5) line(part(p, total()), 'gap');
+    for (let k = 0; k < dayCount(); k++) if (k !== curDay) line(part(...dayRange(k)), 'off');
+    if (dayCount()) line(part(...dayRange(curDay)), 'on');
   }
-  if (drawing) { routeLine(drawing, false); drawing.forEach(p => L.circleMarker(p, { radius: 4, color: '#d4008a', fillColor: '#fff', fillOpacity: 1 }).addTo(routeLayer)); }
+  plan.points.forEach(p => L.circleMarker([p.lat, p.lng], { radius: 5, color: '#fff', weight: 2, fillColor: '#1d1d1b', fillOpacity: 1 })
+    .bindTooltip(esc(p.name.slice(0, 12)), { permanent: true, direction: 'right', className: 'pt', offset: [6, 0] }).addTo(routeLayer));
+  if (drawing) {
+    line(drawnPath(drawing), 'on');
+    drawing.segs.forEach((sg, i) => { if (!sg) line([drawing[i], drawing[i + 1]], 'gap'); });   // still being looked up
+    drawing.forEach(p => L.circleMarker(p, { radius: 4, color: '#d4008a', fillColor: '#fff', fillOpacity: 1 }).addTo(routeLayer));
+    const ML = drawMarks(drawing).list;
+    ML.forEach((m, j) => {
+      const joined = m.start && j && !ML[j - 1].start && ML[j - 1].tap === m.tap;   // shown on the end square before it
+      if (joined) return;
+      const both = !m.start && ML[j + 1] && ML[j + 1].start && ML[j + 1].tap === m.tap;
+      L.marker(drawing[m.tap], { interactive: false, icon: L.divIcon({ className: 'stopwrap', html: `<div class="stopic ${m.start ? 'st' : ''}">${m.n}</div>`,
+        iconSize: [26, 26], iconAnchor: [13, 13] }) })
+        .bindTooltip(both ? `End of Day ${m.n} · Day ${m.n + 1} starts` : `Day ${m.n} ${m.start ? 'starts' : 'ends'}`,
+          { permanent: true, direction: m.start ? 'right' : 'left', offset: [m.start ? 14 : -14, 0], className: 'stoptip' }).addTo(routeLayer);
+    });
+  }
 }
-function dayBounds(d) { const all = d.lines.flat().concat(d.points.map(p => [p.lat, p.lng])); return all.length ? L.latLngBounds(all) : null; }
+function flag(p, text, colour) {
+  L.marker(LL(p), { interactive: false, keyboard: false, icon: L.divIcon({ className: '', iconSize: [0, 0],
+    html: `<div class="flag" style="background:${colour}">${text}</div>` }) }).addTo(stopLayer);
+}
+function square(d, start, num, tip, onDrag) {   // a day mark on the route: green = a day starts, magenta = a day ends
+  const m = L.marker(LL(at(d)), { draggable: !adding, icon: L.divIcon({ className: 'stopwrap', html: `<div class="stopic ${start ? 'st' : ''}">${num}</div>`,
+    iconSize: [26, 26], iconAnchor: [13, 13] }) })
+    .bindTooltip(tip, { permanent: true, direction: start ? 'right' : 'left', offset: [start ? 14 : -14, 0], className: 'stoptip' }).addTo(stopLayer);
+  m.on('dragstart', () => { if (fitting) endFit(); });
+  m.on('drag', e => {                      // the square slides along the route, between its neighbours
+    const n = nearestM(e.latlng.lat, e.latlng.lng); if (!n) return;
+    m.setLatLng(LL(at(onDrag(snapD(e.latlng, n.d))))); drawLines(); dayList();
+  });
+  m.on('dragend', () => { drawRoutes(); ui(); });
+}
+function drawStops() {
+  stopLayer.clearLayers();
+  if (plan.route.length < 2) return;
+  const D = plan.days, clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  if (!D.length || D[0].a > 1) flag(plan.route[0], 'route start', '#6b737a');
+  if (!D.length || D[D.length - 1].b < total() - 1) flag(plan.route[plan.route.length - 1], 'route end', '#6b737a');
+  D.forEach((x, k) => {
+    const joined = k && Math.abs(x.a - D[k - 1].b) < 1;          // starts where the day before ended: one square for both
+    const nextJoined = k < D.length - 1 && Math.abs(D[k + 1].a - x.b) < 1;
+    if (!joined) square(x.a, true, k + 1, 'Day ' + (k + 1) + ' starts', d => (curDay = k, x.a = clamp(d, k ? D[k - 1].b : 0, x.b - MIN_DAY)));
+    square(x.b, false, k + 1, nextJoined ? `End of Day ${k + 1} · Day ${k + 2} starts` : 'Day ' + (k + 1) + ' ends', d => {
+      curDay = k;
+      const hi = nextJoined ? D[k + 1].b - MIN_DAY : k < D.length - 1 ? D[k + 1].a : total();
+      x.b = clamp(d, x.a + MIN_DAY, hi); if (nextJoined) D[k + 1].a = x.b; return x.b;
+    });
+  });
+  if (adding && adding.seq && adding.a != null) square(adding.a, true, D.length + 1, 'Day ' + (D.length + 1) + ' starts', d => d);
+}
+function drawRoutes() { drawLines(); drawStops(); }
+function fitDay(k) { if (plan.route.length > 1) map.fitBounds(L.latLngBounds(part(...dayRange(k)).map(p => [p[0], p[1]])), { padding: [60, 60] }); }
+
 function loadGpx(text) {
   const x = new DOMParser().parseFromString(text, 'application/xml');
-  const perEl = [...x.querySelectorAll('trkseg, rte')].map(s => [...s.querySelectorAll('trkpt, rtept')].map(p => [+p.getAttribute('lat'), +p.getAttribute('lon')])).filter(l => l.length > 1);
+  const segs = [...x.querySelectorAll('trkseg, rte')].map(sg => [...sg.querySelectorAll('trkpt, rtept')].map(p => {
+    const e = p.querySelector('ele'); return [+p.getAttribute('lat'), +p.getAttribute('lon'), e ? +e.textContent : null]; })).filter(l => l.length > 1);
   const pts = [...x.querySelectorAll('wpt')].map(p => ({ lat: +p.getAttribute('lat'), lng: +p.getAttribute('lon'), name: p.querySelector('name')?.textContent || 'Point' }));
-  if (!perEl.length && !pts.length) return;
-  if (cur.sample) { cur.lines = []; cur.sample = false; }
-  cur.lines.push(...perEl); cur.points.push(...pts);
-  drawRoutes(); const b = dayBounds(cur); if (b) map.fitBounds(b, { padding: [40, 40] }); ui();
+  if (!segs.length && !pts.length) return;
+  endDrawIfAny();
+  if (segs.length) {
+    // The file's lines are joined in order into one route, and each line becomes a day,
+    // because a multi-day route is often saved as one line per day.
+    const route = [], ranges = [];
+    segs.forEach(sg => { ranges.push([route.length, route.length + sg.length - 1]); route.push(...sg); });
+    Object.assign(plan, { route, sides: [], points: pts, days: [] });
+    measure();
+    if (segs.length > 1) { plan.days = ranges.map(([i, j]) => ({ a: cum[i], b: cum[j] })); measure(); }
+    routeMsg = 'Loaded ' + segs.length + (segs.length > 1 ? ' lines, joined into one route; each line is a day.' : ' line.') +
+               (hasHeights() ? '' : ' The file has no heights.');
+    curDay = 0;
+  } else { plan.points.push(...pts); measure(); routeMsg = 'Loaded ' + pts.length + ' named points.'; }
+  drawRoutes(); ui();
+  if (plan.route.length > 1) map.fitBounds(L.latLngBounds(plan.route.map(p => [p[0], p[1]])), { padding: [40, 40] });
 }
+function endDrawIfAny() { if (drawing) endDraw(false); if (adding) endAdd(true); return false; }
 
 // ---------- side panel ----------
+function dayList() {
+  const D = plan.days, whole = D.length === 1 && D[0].a < 1 && D[0].b > total() - 1;
+  $('#daysNote').textContent = plan.route.length < 2
+      ? 'Days are parts of the route. Press "Add day" and tap where Day 1 starts, then its way; or load a GPX file above.'
+    : whole ? 'Now the whole route is one day. Press "Add day" to mark the next day on from its end. To cut this route into days instead, drag the green or magenta square, or press "Mark the days again" and tap where each day starts and ends.'
+    : 'Green square = a day starts, magenta = a day ends; one square where a day starts at the end of the day before. Drag a square along the route to move it, or select a day. "Add day" adds a day after the last one.';
+  if (plan.route.length < 2) { $('#days').innerHTML = ''; return; }
+  $('#days').innerHTML = D.map((x, k) => {
+    const gap = (k ? x.a - D[k - 1].b : x.a);
+    return (gap > 1 ? `<div class="gap">Not walked: ${km(gap)}${k ? '' : ' before Day 1'}</div>` : '') +
+    `<div class="day ${k === curDay ? 'on' : ''}" data-k="${k}">
+      <div class="dayhead"><b>Day ${k + 1}</b><span>${km(x.b - x.a)} · ${hm(climb(x.a, x.b))}</span></div>
+      <div class="from">${esc(placeName(x.a))} → ${esc(placeName(x.b))}</div>
+      ${k !== curDay || adding ? '' : `<div class="acts"><button class="small" data-move="${k}" data-end="0">Move start</button>
+        <button class="small" data-move="${k}" data-end="1">Move end</button>
+        ${k < D.length - 1 ? `<button class="small" data-join="${k}">Join with Day ${k + 2}</button>` : ''}
+        ${D.length > 1 ? `<button class="small" data-rmday="${k}">Remove day</button>` : ''}</div>`}
+    </div>`;
+  }).join('') + (D.length && D[D.length - 1].b < total() - 1 ? `<div class="gap">Not walked: ${km(total() - D[D.length - 1].b)} after the last day</div>` : '');
+}
 function ui() {
-  $('#days').innerHTML = days.map(d => `
-    <div class="day ${d === cur ? 'on' : ''}" data-day="${d.id}">
-      <div class="dayhead" data-act="sel"><b>${esc(d.name)}</b>
-        <span>${d.shots.length} picture${d.shots.length === 1 ? '' : 's'} · ${d.lines.length} line${d.lines.length === 1 ? '' : 's'}${d.sample ? ' (sample)' : ''}</span></div>
-      ${d !== cur ? '' : `
-      <div class="acts">
-        <button class="small pri" data-act="img">+ Screenshots</button>
-        <button class="small" data-act="draw">Draw route</button>
-        <button class="small" data-act="gpx">Load GPX</button>
-        ${d.lines.length ? '<button class="small" data-act="clr">Clear route</button>' : ''}
-        ${days.length > 1 ? '<button class="small" data-act="del">Delete day</button>' : ''}
-      </div>
-      <ul class="shots">${d.shots.map(s => `
-        <li data-shot="${s.id}"><img src="${s.url}" alt="">
-          <div><div class="nm">${esc(s.name)}</div><div class="st ${s === fitting ? 'fit' : ''}">${s === fitting ? 'Fitting…' : s.placed ? 'Placed' : 'Not placed'}${s.hidden ? ' · hidden' : ''}</div></div>
-          <div class="row"><button class="small" data-act="fit">Fit</button><button class="small" data-act="hide">${s.hidden ? 'Show' : 'Hide'}</button><button class="small" data-act="rm">✕</button></div>
-        </li>`).join('')}</ul>`}
-    </div>`).join('');
+  const n = plan.route.length;
+  curDay = Math.max(0, Math.min(curDay, dayCount() - 1));
+  $('#routeInfo').textContent = n < 2 ? 'No route yet.' :
+    km(total()) + ' · ' + (hasHeights() ? 'with heights' : 'no heights (drawn, or not in the file)') + ' · ' + plan.points.length + ' named point' + (plan.points.length === 1 ? '' : 's') +
+    ' · ' + plan.sides.length + ' side line' + (plan.sides.length === 1 ? '' : 's') + (routeMsg ? '. ' + routeMsg : '');
+  $('#bDraw').textContent = n > 1 ? 'Extend route' : 'Mark route';
+  $('#addStop').style.display = n > 1 ? '' : 'none';
+  $('#welcome').classList.toggle('show', !welcomeSeen && n < 2 && !plan.shots.length && !drawing && !fitting);
+  dayList();
+  $('#shots').innerHTML = plan.shots.map(s => `
+    <li data-shot="${s.id}"><img src="${s.url}" alt="">
+      <div><div class="nm">${esc(s.name)}</div><div class="st ${s === fitting ? 'fit' : ''}">${s === fitting ? 'Fitting…' : s.placed ? 'Placed' : 'Not placed'}${s.hidden ? ' · hidden' : ''}</div></div>
+      <div class="row"><button class="small" data-act="fit">Fit</button><button class="small" data-act="hide">${s.hidden ? 'Show' : 'Hide'}</button><button class="small" data-act="rm">✕</button></div>
+    </li>`).join('');
   summary();
 }
 $('#days').addEventListener('click', e => {
+  const mv = e.target.closest('[data-move]');
+  if (mv) { startMove(+mv.dataset.move, mv.dataset.end === '1'); return; }
+  const jn = e.target.closest('[data-join]');
+  if (jn) { const k = +jn.dataset.join, D = plan.days; D[k].b = D[k + 1].b; D.splice(k + 1, 1); curDay = k; drawRoutes(); ui(); return; }
+  const rm = e.target.closest('[data-rmday]');
+  if (rm) { plan.days.splice(+rm.dataset.rmday, 1); drawRoutes(); ui(); return; }
+  const d = e.target.closest('[data-k]'); if (!d) return;
+  curDay = +d.dataset.k; drawRoutes(); ui(); fitDay(curDay);
+});
+$('#shots').addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
-  const d = days.find(x => x.id == b.closest('[data-day]').dataset.day);
-  const li = b.closest('[data-shot]'), sh = li && d.shots.find(s => s.id == li.dataset.shot);
+  const sh = plan.shots.find(s => s.id == b.closest('[data-shot]').dataset.shot);
   switch (b.dataset.act) {
-    case 'sel': if (cur !== d) { if (fitting) endFit(); if (drawing) endDraw(false); cur = d; drawRoutes(); renderAll(); ui(); const bb = dayBounds(d); if (bb) map.fitBounds(bb, { padding: [40, 40] }); } break;
-    case 'img': $('#fImg').click(); break;
-    case 'gpx': $('#fGpx').click(); break;
-    case 'draw': startDraw(); break;
-    case 'clr': d.lines = []; d.points = []; d.sample = false; drawRoutes(); ui(); break;
-    case 'del': d.shots.forEach(s => s.el.remove()); days.splice(days.indexOf(d), 1); cur = days[0]; drawRoutes(); renderAll(); ui(); break;
     case 'fit': sh.z = zTop++; startFit(sh); break;
     case 'hide': if (sh === fitting) endFit(true); sh.hidden = !sh.hidden; render(sh); ui(); break;
     case 'rm': if (sh === fitting) endFit(true); removeShot(sh); break;
   }
 });
-$('#addDay').onclick = () => { if (fitting) endFit(); const d = { id: nextId++, name: 'Day ' + (days.length + 1), shots: [], lines: [], points: [] }; days.push(d); cur = d; drawRoutes(); renderAll(); ui(); };
-$('#onlyDay').onchange = () => { drawRoutes(); renderAll(); };
+$('#bImg').onclick = () => $('#fImg').click();
+$('#bGpx').onclick = () => $('#fGpx').click();
+$('#bDraw').onclick = () => startDraw('route');
+$('#bSide').onclick = () => startDraw('side');
+$('#bClr').onclick = () => { endDrawIfAny(); Object.assign(plan, { route: [], sides: [], points: [], days: [] }); routeMsg = ''; measure(); curDay = 0; drawRoutes(); ui(); };
+$('#addStop').onclick = startMark;
+$('#addDay').onclick = addDay;
+let welcomeSeen = false;
+$('#welX').onclick = () => { welcomeSeen = true; $('#welcome').classList.remove('show'); };
 $('#fImg').onchange = e => { enqueue(e.target.files); e.target.value = ''; };
 $('#fGpx').onchange = e => { const f = e.target.files[0]; if (f) f.text().then(loadGpx); e.target.value = ''; };
 
 function summary() {
   const r5 = n => Math.round(n * 1e5) / 1e5, ll = p => { const g = fromWorld(p); return [r5(g.lat), r5(g.lng)]; };
-  const plan = { days: days.map(d => ({ name: d.name, routeLines: d.lines.map(l => l.length + ' points'), namedPoints: d.points.length,
-    screenshots: d.shots.map(s => ({ name: s.name, pixels: s.w + '×' + s.h,
+  const out = {
+    route: { points: plan.route.length, lengthKm: +(total() / 1000).toFixed(2), heights: hasHeights() },
+    days: Array.from({ length: plan.route.length > 1 ? dayCount() : 0 }, (_, k) => {
+      const [a, b] = dayRange(k), c = climb(a, b);
+      return { day: k + 1, from: placeName(a), to: placeName(b), startMetres: Math.round(a), endMetres: Math.round(b),
+               km: +((b - a) / 1000).toFixed(2), ...(c ? { up: Math.round(c.up), down: Math.round(c.down) } : {}) };
+    }),
+    sideLines: plan.sides.length,
+    namedPoints: plan.points.map(p => p.name),
+    screenshots: plan.shots.map(s => ({ name: s.name, pixels: s.w + '×' + s.h,
       metresPerPixel: Math.round(s.s * mPerWorld(fromWorld(L.point(s.cx, s.cy)).lat) * 100) / 100,
       placedBy: s.pairs.some(p => p.map) ? done(s).length + ' matched points' : 'hand',
       turnedDeg: Math.round(s.r * 1800 / Math.PI) / 10,
-      corners: { topLeft: ll(corner(s, 0, 0)), topRight: ll(corner(s, s.w, 0)), bottomRight: ll(corner(s, s.w, s.h)), bottomLeft: ll(corner(s, 0, s.h)) } })) })) };
-  $('#sum').textContent = JSON.stringify(plan, null, 1);
+      corners: { topLeft: ll(corner(s, 0, 0)), topRight: ll(corner(s, s.w, 0)), bottomRight: ll(corner(s, s.w, s.h)), bottomLeft: ll(corner(s, 0, s.h)) } })) };
+  $('#sum').textContent = JSON.stringify(out, null, 1);
 }
 $('#copy').onclick = () => navigator.clipboard.writeText($('#sum').textContent).catch(() => {});
 
@@ -888,7 +1331,7 @@ addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragging'); enqueue(e.dataTransfer.files); });
 addEventListener('paste', e => { const f = [...e.clipboardData.files]; if (f.length) enqueue(f); });
 
-drawRoutes(); ui();
+measure(); drawRoutes(); ui();
 }
 </script>
 </body>

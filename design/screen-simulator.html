@@ -103,6 +103,7 @@ th { color: var(--muted); font-weight: 600; border-top: 0; }
         <label><input type="checkbox" id="optCal"> Compass calibrated</label>
         <label><input type="checkbox" id="optDist"> Compass reading off (lasting disturbance)</label>
         <label><input type="checkbox" id="optStill"> Hiker is standing still (a stop)</label>
+        <label><input type="checkbox" id="optHeights" checked> Route file has heights</label>
       </div>
       <div class="row" style="margin-top:8px">
         <label>Battery <select id="optBatt"><option value="full">Full</option><option value="low">Low (3.5 V)</option><option value="empty">Empty (3.4 V)</option></select></label>
@@ -162,6 +163,8 @@ const SETTINGS = [
   { key: 'tz', label: 'Time zone', values: TZ.map(z => z.label) },
   { key: 'logInt', label: 'Logging interval', values: ['1 s', '5 s', '10 s'] },
   { key: 'plan', label: 'Active plan', values: ['Tour du Mont Blanc', 'Haute Route', 'Test plan'] },
+  { key: 'day', label: 'Active day' },          // proposal B-56: values come from the plan's days
+  { action: 'days', label: 'Days' },            // proposal B-56: change the days on the trail
   { key: 'touch', label: 'Touch', values: ['On', 'Off'] },
   { action: 'compassCal', label: 'Compass calibration' },
   { action: 'touchCal', label: 'Touch calibration' },
@@ -211,7 +214,13 @@ function rules() {
     ['Dashboard: Right, or touch the speed', 'Speed switches from current (white) to average (coloured, "AVG SPEED"), counted from that moment and only while moving. Again: back to current speed. Deep sleep or power off ends it.', 'Decided (B-22)', 'dec'],
     ['Track figures', 'Distance, Elapsed (all recording time), Moving (only while walking), Ascent, Descent. No average speed. Distance is added only while moving. Try "Hiker is standing still".', 'Decided (B-22)', 'dec'],
     ['GPS update rate', 'No setting: the device chooses it. The logging interval (1 / 5 / 10 s) is the one setting.', 'Decided (B-24)', 'dec'],
-    ['Map: plan contents', 'One or more route lines, all drawn the same (here the main route and a side trip to a summit). Named points with one marker style; names cut to about 12 letters.', 'Decided (B-27)', 'dec'],
+    ['Map: plan contents', 'One continuous route plus side lines (here a side trip to a summit). Named points with one marker style; names cut to about 12 letters.', 'Decided (B-27, B-56)', 'dec'],
+    ['Plan days', 'A day is a stretch of the route with its own start and end (here 3 days, ending at Rifugio Bonatti, Refuge Elena and the route end). A day can start further on than the day before ended; the stretch between is not walked. Screenshots belong to the whole plan.', 'Decided (B-56, part)', 'dec'],
+    ['Map: days', 'The active day is magenta and dashed; the other days thin and grey. Each day stop is marked "Day n end". The active day is shown bottom left.', 'Proposal (B-56)', 'prop'],
+    ['Settings: Active day', 'Left / Right choose which day is drawn magenta', 'Proposal (B-56)', 'prop'],
+    ['Settings: Days ▸', 'List of days with distance and height gain and loss, and "Reset days to plan". Right (or Select) opens a day: Start, End, totals, Save. Left goes back; unsaved changes ask for a second Left.', 'Proposal (B-56)', 'prop'],
+    ['Choosing a start or end', 'The whole route is drawn as a line, with a piece of the map at the marker. Left / Right move along the route (hold: faster); Up / Down jump to the next / previous named point, day stop, your position, or route start / end. Select confirms; hold Select 1–3 s and release cancels.', 'Proposal (B-56)', 'prop'],
+    ['Days touch in this sketch', 'Not yet updated: B-56 now allows a not-walked stretch between days and a Day 1 that starts after the route start; here days still touch. Moving a start moves the previous day\'s end. Day 1 starts at the route start. Ending the last day early adds a day; passing a later day stop removes that day. Heights are shown when the route file has them (try the option).', 'Proposal (B-56)', 'prop'],
     ['Map direction', 'Always north-up; the map never turns. The arrow shows which way the hiker faces.', 'Decided (B-26)', 'dec'],
     ['Map: lines', "Planned route magenta and dashed; today's walked track black and solid; a stretch without a GPS fix grey and dashed. Every line, the marker and the arrow have a thin white edge, so they stand out on any map, including screenshots that already carry red and blue trails. The track stays after recording stops.", 'Decided (B-23, B-50)', 'dec'],
     ['Recording without a GPS fix', 'No points written; "No GPS fix: track paused". Short loss: the line continues. Long loss (about 1 min; 10 s here): new part in the file, drawn as a grey dashed line; distance counts the straight line.', 'Decided (B-21)', 'dec'],
@@ -224,9 +233,10 @@ function rules() {
 }
 
 // ---------------------------------------------------------------------------
-// Simulated world: a map 800 x 800 px, 1 px = 5 m, a route and a walking hiker.
+// Simulated world: a map 800 x 800 px, 1 px = 25 m (about 20 km of route, three days), a route and a walking hiker.
+// The hiker walks much faster than in real life, so things happen quickly.
 // ---------------------------------------------------------------------------
-const M_PER_PX = 5, WALK_PX_S = 8;
+const M_PER_PX = 25, WALK_PX_S = 8;
 const ROUTE = [];
 for (let i = 0; i <= 80; i++) { const t = i / 80; ROUTE.push({ x: 140 + 520 * t + 70 * Math.sin(t * 8), y: 680 - 540 * t + 60 * Math.cos(t * 6) }); }
 const CUM = [0];
@@ -236,16 +246,43 @@ function routeAt(d) {
   d = ((d % RLEN) + RLEN) % RLEN;
   let i = 1; while (i < CUM.length - 1 && CUM[i] < d) i++;
   const a = ROUTE[i - 1], b = ROUTE[i], f = (d - CUM[i - 1]) / ((CUM[i] - CUM[i - 1]) || 1);
-  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, dir: Math.atan2(b.x - a.x, -(b.y - a.y)), alt: 1650 + 900 * (d / RLEN) + 15 * Math.sin(d / 40) };
+  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, dir: Math.atan2(b.x - a.x, -(b.y - a.y)), alt: routeAlt(d) + 15 * Math.sin(d / 40) };
+}
+// Heights stored in the route file (smooth), and the height gain and loss along the route, worked out once
+function routeAlt(d) { return 1500 + 450 * Math.sin(3 * Math.PI * d / RLEN) + 500 * d / RLEN; }
+const GAIN = [0], LOSS = [0];
+for (let i = 1; i <= Math.ceil(RLEN); i++) { const da = routeAlt(Math.min(i, RLEN)) - routeAlt(i - 1); GAIN.push(GAIN[i - 1] + Math.max(0, da)); LOSS.push(LOSS[i - 1] + Math.max(0, -da)); }
+const cumAt = (A, d) => { const i = Math.floor(d), f = d - i; return i >= A.length - 1 ? A[A.length - 1] : A[i] + (A[i + 1] - A[i]) * f; };
+const climb = (a, b) => ({ up: cumAt(GAIN, b) - cumAt(GAIN, a), down: cumAt(LOSS, b) - cumAt(LOSS, a) });
+// The part of the route between two distances, as a list of points
+function routePath(d0, d1) {
+  const pts = [routeAt(d0)];
+  for (let i = 0; i < ROUTE.length; i++) if (CUM[i] > d0 && CUM[i] < d1) pts.push(ROUTE[i]);
+  pts.push(routeAt(Math.min(d1, RLEN - 1e-6)));
+  return pts;
 }
 // B-27: a plan can hold more than one route line (here a side trip to a summit) and named points
 const SIDE = [ROUTE[46], { x: 340, y: 300 }, { x: 302, y: 296 }];
+const onRoute = (i, name) => ({ ...ROUTE[i], d: CUM[i], name });   // d: distance along the route, in map px
 const POINTS = [
-  { ...ROUTE[10], name: 'Spring' },
-  { ...ROUTE[30], name: 'Rifugio Bonatti' },
-  { x: 302, y: 296, name: 'Tête Noire' },
-  { ...ROUTE[62], name: 'Turn left after the bridge' },
+  onRoute(0, 'Les Houches'), onRoute(10, 'Spring'), onRoute(20, 'Col de Balme'), onRoute(30, 'Rifugio Bonatti'),
+  onRoute(46, 'Junction Tête Noire'), onRoute(55, 'Refuge Elena'), onRoute(62, 'Turn left after the bridge'),
+  onRoute(70, 'Lac Blanc'), onRoute(80, 'Champex'),
+  { x: 302, y: 296, name: 'Tête Noire' },   // end of the side trip, not on the route
 ];
+// B-56: the plan stores the route once and the day stops on it. A day is the stretch between two stops.
+const PLAN_STOPS = [CUM[30], CUM[55]];   // Day 1 ends at Rifugio Bonatti, Day 2 at Refuge Elena, Day 3 at the route end
+const MIN_DAY = 8;                        // shortest day allowed, map px (200 m)
+const dayCount = stops => stops.length + 1;
+const dayBounds = (stops, k) => [k ? stops[k - 1] : 0, k < stops.length ? stops[k] : RLEN];
+const dayOf = (d, stops) => stops.filter(s => s <= d).length;
+const sameStops = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 0.01);
+// Days always touch. Ending day k at d removes the later stops it passes; ending the last day early adds a day.
+// A stop closer than MIN_DAY to another stop or to a route end merges with it, so no day is shorter than MIN_DAY.
+function setEnd(stops, k, d) { const keep = stops.slice(0, k); return d > RLEN - MIN_DAY ? keep : keep.concat([d], stops.slice(k + 1).filter(s => s > d + MIN_DAY)); }
+// Starting day k at d moves the end of day k-1; earlier stops it passes are removed.
+function setStart(stops, k, d) { const rest = stops.slice(k); return d < MIN_DAY ? rest : stops.slice(0, k - 1).filter(s => s < d - MIN_DAY).concat([d], rest); }
+const OV = (() => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; ROUTE.concat(SIDE).forEach(p => { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }); return { x0, y0, x1, y1 }; })();
 const shortName = n => n.length > 12 ? n.slice(0, 11) + '…' : n;   // names are cut to about 12 letters
 const HILLS =[[300, 300, 220, 1], [600, 520, 180, 2], [180, 620, 140, 3], [620, 160, 160, 4]].map(([cx, cy, rmax, seed]) => {
   const rings = [];
@@ -260,7 +297,7 @@ const HILLS =[[300, 300, 220, 1], [600, 520, 180, 2], [180, 620, 140, 3], [620, 
 // ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
-const opt = { fix: true, dist: false, still: false, batt: 'full', usb: 'none' };   // the outside world, set in the options panel
+const opt = { fix: true, dist: false, still: false, batt: 'full', usb: 'none', heights: true };   // the outside world, set in the options panel
 // The device as it leaves the factory. The page starts with it just turned on.
 function factoryState() {
   return {
@@ -273,6 +310,7 @@ function factoryState() {
     following: true, view: { x: 0, y: 0 },
     confirm: null, hint: null, toast: null,
     touch: true, settingsIdx: 0,
+    stops: PLAN_STOPS.slice(), activeDay: 0, dayEd: null,   // the days as changed on the device (B-56); the plan file stays as it is
     compassCal: false, calStart: 0, calDone: false,
     calPrompt: 'first',     // false | 'first' (never calibrated) | 'recal' (reading off for a while), B-13
     calSuspect: false, distSince: 0, recalOffered: false,
@@ -308,6 +346,16 @@ const fmtSpeed = kmh => imperial() ? (kmh / 1.609).toFixed(1) + ' mph' : kmh.toF
 const latlon = p => ({ lat: 45.9 - p.y * 0.000045, lon: 6.8 + p.x * 0.000065 });
 const cardinal = deg => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8];
 const curSpeed = now => opt.still ? 0 : 3.2 + 0.6 * Math.sin(now / 5000);   // simulated GPS speed, km/h
+const fmtLen = px => { const m = px * M_PER_PX; return imperial() ? (m / 1609.34).toFixed(1) + ' mi' : (m / 1000).toFixed(1) + ' km'; };
+const climbText = (a, b) => { const c = climb(a, b); return '↑' + fmtAlt(c.up) + ' ↓' + fmtAlt(c.down); };
+const cut = (s, n) => s.length > n ? s.slice(0, n - 1) + '…' : s;
+const hereD = () => ((S.walk % RLEN) + RLEN) % RLEN;   // the hiker's place along the route
+function placeName(d, live) {
+  const p = POINTS.find(p => p.d !== undefined && Math.abs(p.d - d) < 1.5); if (p) return p.name;
+  if (live && hasFix(performance.now()) && Math.abs(hereD() - d) < 1.5) return 'Here (your position)';
+  if (d < 0.5) return 'Route start'; if (d > RLEN - 0.5) return 'Route end';
+  return 'On the route, at ' + fmtLen(d);
+}
 function hasFix(now) { return opt.fix && now >= S.searchUntil && S.power !== 'sleep' && S.power !== 'poweroff'; }
 
 // ---------------------------------------------------------------------------
@@ -337,12 +385,15 @@ function toggleAvg() {
 function endAvg(why) { if (S.avg) { S.avg = null; log('Speed averaging ended (' + why + ')'); } }
 // Action of a Select hold released between 1 and 3 s. Only the map has one.
 function currentAction() {
-  if (S.confirm || S.sub) return null;
+  if (S.confirm) return null;
+  if (S.sub === 'days' && S.dayEd.level === 'pick') return { label: 'Cancel', fn: () => { S.dayEd.level = 'day'; S.dayEd.pick = null; toast('Cancelled'); log('Choosing cancelled: nothing changed'); } };
+  if (S.sub) return null;
   if (CONFIG.screens[S.screen] === 'Map') return { label: 'Re-centre', fn: () => { S.following = true; toast('Following position'); log('Map re-centred, following again'); } };
   return null;
 }
 function nextScreen() {
   if (S.confirm) { S.confirm = null; log('Stop recording cancelled'); return; }
+  if (S.sub === 'days') { daysInput('select'); return; }   // proposal B-56: inside Days, Select opens and confirms
   if (S.sub) { closeSub(); return; }
   S.screen = (S.screen + 1) % CONFIG.screens.length;
   log('Next screen: ' + CONFIG.screens[S.screen]);
@@ -354,6 +405,7 @@ function direction(btn) {
     else { S.confirm = null; log('Stop recording cancelled'); }
     return;
   }
+  if (S.sub === 'days') return daysInput(btn);
   if (S.sub) {
     if (btn === 'left') closeSub(); else log(btn + ': no effect here');
     return;
@@ -381,6 +433,10 @@ function direction(btn) {
         return;
       }
       if (line.key === 'touch') { setTouch(!S.touch); return; }
+      if (line.key === 'day') {
+        const n = dayCount(S.stops); S.activeDay = (S.activeDay + (btn === 'right' ? 1 : -1) + n) % n;
+        log('Active day: Day ' + (S.activeDay + 1) + ' of ' + n); return;
+      }
       const n = line.values.length, d = btn === 'right' ? 1 : -1;
       S.settings[line.key] = (S.settings[line.key] + d + n) % n;
       log(line.label + ': ' + line.values[S.settings[line.key]]);
@@ -393,11 +449,79 @@ function direction(btn) {
 function openSub(name) {
   S.sub = name;
   if (name === 'compassCal') { S.calStart = performance.now(); S.calDone = false; log('Compass calibration: turn the device slowly through every direction'); }
+  else if (name === 'days') { S.dayEd = { level: 'list', idx: S.activeDay }; log('Days: ' + dayCount(S.stops) + ' days'); }
   else log('Opened ' + name);
 }
 function closeSub() {
   if (S.sub === 'compassCal' && !S.calDone) log('Calibration stopped before the end: nothing saved');
-  S.sub = null; log('Back to ' + CONFIG.screens[S.screen]);
+  S.sub = null; S.dayEd = null; log('Back to ' + CONFIG.screens[S.screen]);
+}
+// ---------------------------------------------------------------------------
+// Days (proposal B-56): list of days -> one day (Start, End, Save) -> choosing a place on the route
+// ---------------------------------------------------------------------------
+function pickRange(E) { const [a, b] = dayBounds(E.draft, E.k); return E.pick.which === 'start' ? [0, b - MIN_DAY] : [a + MIN_DAY, RLEN]; }
+function applyPick(E) {   // the days as they would be if the marker were confirmed now
+  const m = E.pick.m;
+  if (E.pick.which === 'end') return { stops: setEnd(E.draft, E.k, m), k: E.k };
+  const stops = setStart(E.draft, E.k, m); return { stops, k: m < MIN_DAY ? 0 : stops.indexOf(m) + 1 };
+}
+function jumpTargets(E) {
+  const t = POINTS.filter(p => p.d !== undefined).map(p => p.d);
+  E.draft.forEach(s => t.push(s)); PLAN_STOPS.forEach(s => t.push(s));
+  t.push(0, RLEN);
+  if (hasFix(performance.now())) t.push(hereD());
+  return t.sort((a, b) => a - b);
+}
+function daysInput(btn) {
+  const E = S.dayEd, now = performance.now();
+  if (E.level === 'list') {
+    const n = dayCount(S.stops);
+    if (btn === 'up') E.idx = Math.max(0, E.idx - 1);
+    else if (btn === 'down') E.idx = Math.min(n, E.idx + 1);
+    else if (btn === 'left') closeSub();
+    else if (E.idx === n) {
+      if (sameStops(S.stops, PLAN_STOPS)) { toast('Days are as planned'); return; }
+      S.stops = PLAN_STOPS.slice(); S.activeDay = Math.min(S.activeDay, dayCount(S.stops) - 1);
+      toast('Days reset to plan'); log('Days reset to the plan: ' + dayCount(S.stops) + ' days');
+    } else { S.dayEd = { level: 'day', k: E.idx, line: 1, draft: S.stops.slice(), warnUntil: 0 }; log('Day ' + (E.idx + 1) + ' opened'); }
+    return;
+  }
+  if (E.level === 'day') {
+    if (btn === 'up') E.line = Math.max(0, E.line - 1);
+    else if (btn === 'down') E.line = Math.min(2, E.line + 1);
+    else if (btn === 'left') {
+      const dirty = !sameStops(E.draft, S.stops);
+      if (dirty && now > E.warnUntil) { E.warnUntil = now + 3000; toast('Not saved · Left again to discard'); return; }
+      if (dirty) log('Changes to the day discarded');
+      S.dayEd = { level: 'list', idx: Math.min(E.k, dayCount(S.stops) - 1) };
+    } else {
+      const [a, b] = dayBounds(E.draft, E.k);
+      if (E.line === 0) {
+        if (E.k === 0) { toast('Day 1 starts at the route start'); log('Day 1 always starts at the start of the route'); return; }
+        E.level = 'pick'; E.pick = { which: 'start', m: a }; log('Choose where Day ' + (E.k + 1) + ' starts');
+      } else if (E.line === 1) { E.level = 'pick'; E.pick = { which: 'end', m: b }; log('Choose where Day ' + (E.k + 1) + ' ends'); }
+      else {
+        if (sameStops(E.draft, S.stops)) { toast('No changes to save'); return; }
+        const n0 = dayCount(S.stops); S.stops = E.draft.slice(); const n1 = dayCount(S.stops);
+        S.activeDay = Math.min(S.activeDay, n1 - 1);
+        toast('Saved'); log('Days saved: ' + (n1 === n0 ? n1 + ' days' : n0 + ' → ' + n1 + ' days') + '. The plan file on the card is unchanged.');
+        S.dayEd = { level: 'list', idx: E.k };
+      }
+    }
+    return;
+  }
+  // choosing a place: Left / Right move, Up / Down jump, Select confirms
+  const [lo, hi] = pickRange(E), m = E.pick.m;
+  if (btn === 'left' || btn === 'right') E.pick.m = Math.max(lo, Math.min(hi, m + (btn === 'right' ? 4 : -4)));
+  else if (btn === 'up' || btn === 'down') {
+    const t = jumpTargets(E).filter(d => d >= lo - 0.01 && d <= hi + 0.01);
+    const next = btn === 'up' ? t.find(d => d > m + 0.5) : t.reverse().find(d => d < m - 0.5);
+    if (next !== undefined) E.pick.m = next; else toast(btn === 'up' ? 'Nothing further ahead' : 'Nothing further back');
+  } else {
+    const res = applyPick(E), n0 = dayCount(E.draft);
+    log('Day ' + (res.k + 1) + ' ' + E.pick.which + ': ' + placeName(m, true) + (dayCount(res.stops) !== n0 ? ' (' + n0 + ' days → ' + dayCount(res.stops) + ')' : '') + '. Not saved yet');
+    E.draft = res.stops; E.k = res.k; E.level = 'day'; E.pick = null;
+  }
 }
 function setCompassCal(on) { S.compassCal = on; document.getElementById('optCal').checked = on; }
 function setDisturbed(on) { opt.dist = on; document.getElementById('optDist').checked = on; }
@@ -574,6 +698,7 @@ document.getElementById('optUsb').addEventListener('change', e => {
   }
   if (S.power === 'on') S.lastInput = performance.now();
 });
+document.getElementById('optHeights').addEventListener('change', e => { opt.heights = e.target.checked; log(opt.heights ? 'Route file has heights: height gain and loss shown' : 'Route file without heights: only distance shown'); });
 document.getElementById('fresh').addEventListener('click', freshProduct);
 
 function renderRules() {
@@ -620,6 +745,15 @@ function tick(now) {
       }
       S.track.push({ x: S.pos.x, y: S.pos.y, alt: S.pos.alt, seg: S.seg, gap });
       S.lastRecPoint = now;
+    }
+  }
+  // choosing a place on the route: holding Left / Right moves the marker, faster the longer it is held (B-56)
+  if (S.sub === 'days' && S.dayEd && S.dayEd.level === 'pick' && S.power === 'on') {
+    for (const b of ['left', 'right']) {
+      if (down[b] === undefined || stuck.has(b) || swallow.has(b) || now - down[b] < 350) continue;
+      const v = 15 + 85 * Math.min(1, (now - down[b] - 350) / 2500), [lo, hi] = pickRange(S.dayEd);
+      S.dayEd.pick.m = Math.max(lo, Math.min(hi, S.dayEd.pick.m + (b === 'right' ? 1 : -1) * v * dt / 1000));
+      S.lastInput = now;
     }
   }
   if (S.confirm && now > S.confirm.until) { S.confirm = null; log('Stop recording question timed out: still recording'); }
@@ -689,7 +823,7 @@ function draw(now, fix) {
 
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, 240, 320);
   if (opt.usb === 'computer') { drawUsb(); drawStatus(now); return; }
-  if (S.sub) drawSub(); else [drawDashboard, drawMap, drawTrack, drawSettings][S.screen](now, fix);
+  if (S.sub) drawSub(now, fix); else [drawDashboard, drawMap, drawTrack, drawSettings][S.screen](now, fix);
   drawStatus(now);
   if (S.confirm) drawConfirm(now);
   if (S.calPrompt) drawCalPrompt();
@@ -756,25 +890,56 @@ function drawMap(now, fix) {
   ctx.save(); ctx.beginPath(); ctx.rect(0, 22, 240, 298); ctx.clip();
   ctx.fillStyle = '#3a3f44'; ctx.fillRect(0, 22, 240, 298);
   ctx.translate(120 - vx, 171 - vy);
+  drawWorld(fix, S.stops, S.activeDay);
+  ctx.restore();
+  // compass rose (north-up)
+  ctx.fillStyle = 'rgba(15,20,24,.75)'; ctx.beginPath(); ctx.arc(220, 42, 12, 0, 7); ctx.fill();
+  text('N', 220, 47, 12, C.ink, 'center', 700);
+  if (!fix) {
+    ctx.fillStyle = 'rgba(15,20,24,.85)'; ctx.fillRect(0, 22, 200, 20);
+    text(S.lastFix && S.fixSinceWake ? 'No GPS fix · last fix ' + age(now - S.lastFix.t) + ' ago' : 'No GPS fix', 8, 36, 11, C.warn, 'left', 600);
+  }
+  // proposal B-56: which day is shown
+  const dl = 'Day ' + (S.activeDay + 1) + ' of ' + dayCount(S.stops), dy = S.following ? 298 : 276;
+  ctx.font = '600 11px system-ui, sans-serif'; const dw = ctx.measureText(dl).width + 12;
+  ctx.fillStyle = 'rgba(15,20,24,.85)'; ctx.fillRect(4, dy, dw, 18); text(dl, 10, dy + 13, 11, C.ink, 'left', 600);
+  if (!S.following) {
+    ctx.fillStyle = 'rgba(15,20,24,.85)'; ctx.fillRect(0, 298, 240, 22);
+    text('Not following · hold Select to re-centre', 120, 313, 11, C.ink, 'center', 600);
+  }
+}
+function strokePath(pts, edgeW, color, w, dash) {
+  ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+  ctx.setLineDash([]); ctx.strokeStyle = '#fff'; ctx.lineWidth = edgeW; ctx.stroke();
+  ctx.setLineDash(dash || []); ctx.strokeStyle = color; ctx.lineWidth = w; ctx.stroke(); ctx.setLineDash([]);
+}
+// The map in map coordinates (the caller translates). stops / hiK: the days to draw and the one drawn magenta.
+function drawWorld(fix, stops, hiK) {
   ctx.fillStyle = '#e7ecdc'; ctx.fillRect(0, 0, 800, 800);
   ctx.strokeStyle = '#c7b69a'; ctx.lineWidth = 1;
   for (const hill of HILLS) for (const ring of hill) { ctx.beginPath(); ring.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.stroke(); }
   ctx.fillStyle = '#a9cbe0'; ctx.beginPath(); ctx.ellipse(470, 380, 40, 22, 0.4, 0, 7); ctx.fill();
-  // B-50: planned route magenta and dashed, with a thin white edge so it stands out on any map
+  // B-50: planned route magenta and dashed, with a thin white edge. Proposal B-56: only the active day; other days thin grey.
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  for (const line of [ROUTE, SIDE]) {
-    ctx.beginPath(); line.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
-    ctx.setLineDash([]); ctx.strokeStyle = '#fff'; ctx.lineWidth = 5.5; ctx.stroke();
-    ctx.setLineDash([7, 4]); ctx.strokeStyle = '#d0109a'; ctx.lineWidth = 3; ctx.stroke();
-  }
-  ctx.setLineDash([]); ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+  const n = dayCount(stops), [ha, hb] = dayBounds(stops, hiK), sideOn = dayOf(CUM[46], stops) === hiK;
+  for (let k = 0; k < n; k++) if (k !== hiK) { const [a, b] = dayBounds(stops, k); strokePath(routePath(a, b), 4.5, '#7b858c', 2); }
+  if (!sideOn) strokePath(SIDE, 4.5, '#7b858c', 2);
+  strokePath(routePath(ha, hb), 5.5, '#d0109a', 3, [7, 4]);
+  if (sideOn) strokePath(SIDE, 5.5, '#d0109a', 3, [7, 4]);
+  ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
   for (const p of POINTS) {   // named points: one marker style, name next to it (B-27)
-    const n = shortName(p.name);
-    ctx.font = '600 10px system-ui, "Segoe UI", sans-serif'; const w = ctx.measureText(n).width;
+    const nm = shortName(p.name);
+    ctx.font = '600 10px system-ui, "Segoe UI", sans-serif'; const w = ctx.measureText(nm).width;
     ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.fillRect(p.x + 7, p.y - 7, w + 6, 14);
-    text(n, p.x + 10, p.y + 4, 10, '#1d1d1b', 'left', 600);
+    text(nm, p.x + 10, p.y + 4, 10, '#1d1d1b', 'left', 600);
     ctx.fillStyle = '#1d1d1b'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, 7); ctx.fill(); ctx.stroke();
   }
+  stops.forEach((sd, i) => {   // day stops: a square marker and "Day n end" under the name
+    const p = routeAt(sd), lab = 'Day ' + (i + 1) + ' end';
+    ctx.font = '700 10px system-ui, sans-serif'; const w = ctx.measureText(lab).width;
+    ctx.fillStyle = '#d0109a'; ctx.fillRect(p.x + 7, p.y + 8, w + 6, 14); text(lab, p.x + 10, p.y + 19, 10, '#fff', 'left', 700);
+    ctx.fillStyle = '#d0109a'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.fillRect(p.x - 5, p.y - 5, 10, 10); ctx.strokeRect(p.x - 5, p.y - 5, 10, 10);
+  });
   if (S.track.length > 1) strokeTrack(p => [p.x, p.y], '#111', 2.5, '#5b6166', '#fff');   // B-50: walked track black with a white edge
   if (fix) {
     ctx.save(); ctx.translate(S.pos.x, S.pos.y); ctx.rotate(S.heading * Math.PI / 180);
@@ -784,18 +949,6 @@ function drawMap(now, fix) {
   } else if (S.lastFix && S.fixSinceWake) {
     ctx.beginPath(); ctx.arc(S.lastFix.x, S.lastFix.y, 7, 0, 7);
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 5; ctx.stroke(); ctx.strokeStyle = '#555'; ctx.lineWidth = 2.5; ctx.stroke();
-  }
-  ctx.restore();
-  // compass rose (north-up)
-  ctx.fillStyle = 'rgba(15,20,24,.75)'; ctx.beginPath(); ctx.arc(220, 42, 12, 0, 7); ctx.fill();
-  text('N', 220, 47, 12, C.ink, 'center', 700);
-  if (!fix) {
-    ctx.fillStyle = 'rgba(15,20,24,.85)'; ctx.fillRect(0, 22, 200, 20);
-    text(S.lastFix && S.fixSinceWake ? 'No GPS fix · last fix ' + age(now - S.lastFix.t) + ' ago' : 'No GPS fix', 8, 36, 11, C.warn, 'left', 600);
-  }
-  if (!S.following) {
-    ctx.fillStyle = 'rgba(15,20,24,.85)'; ctx.fillRect(0, 298, 240, 22);
-    text('Not following · hold Select to re-centre', 120, 313, 11, C.ink, 'center', 600);
   }
 }
 // The recorded track: solid where measured, grey and dashed across a long GPS loss (B-21), empty where recording was stopped (B-20)
@@ -841,16 +994,17 @@ function drawTrack(now, fix) {
 }
 function drawSettings() {
   SETTINGS.forEach((line, i) => {
-    const y = 25 + i * 26;
-    if (i === S.settingsIdx) { ctx.fillStyle = C.sel; ctx.fillRect(0, y, 240, 26); ctx.fillStyle = C.acc; ctx.fillRect(0, y, 3, 26); }
-    text(line.label, 10, y + 17, 12, C.ink, 'left', i === S.settingsIdx ? 600 : 400);
+    const y = 24 + i * 22;
+    if (i === S.settingsIdx) { ctx.fillStyle = C.sel; ctx.fillRect(0, y, 240, 22); ctx.fillStyle = C.acc; ctx.fillRect(0, y, 3, 22); }
+    text(line.label, 10, y + 15, 12, C.ink, 'left', i === S.settingsIdx ? 600 : 400);
     let val;
     if (line.action) val = '▸';
     else if (line.key === 'touch') val = S.touch ? 'On' : 'Off';
+    else if (line.key === 'day') val = 'Day ' + (S.activeDay + 1) + ' of ' + dayCount(S.stops);
     else val = line.values[S.settings[line.key]];
     if (line.key === 'plan' && val.length > 14) val = val.slice(0, 13) + '…';
     if (i === S.settingsIdx && !line.action) val = '◀ ' + val + ' ▶';
-    text(val, 230, y + 17, 12, i === S.settingsIdx ? C.acc : C.mute, 'right', 600);
+    text(val, 230, y + 15, 12, i === S.settingsIdx ? C.acc : C.mute, 'right', 600);
   });
 }
 function drawCompassCal(now) {
@@ -879,12 +1033,105 @@ function drawUsb() {
   text('USB connected', 120, 120, 18, C.ink, 'center', 700);
   ['The SD card appears on the', 'computer as a USB drive.', 'Copy plans on and tracks off,', 'then unplug the cable.'].forEach((l, i) => text(l, 120, 152 + i * 18, 12, C.mute, 'center'));
 }
-function drawSub() {
+function drawSub(now, fix) {
   if (S.sub === 'compassCal') return drawCompassCal(performance.now());
+  if (S.sub === 'days') return drawDays(now, fix);
   const lines = SUBSCREENS[S.sub];
   text(lines[0], 120, 70, 16, C.ink, 'center', 700);
   lines.slice(1).forEach((l, i) => text(l, 120, 110 + i * 20, 12, C.mute, 'center'));
   text('◀ Left: back', 120, 300, 11, C.mute, 'center', 600);
+}
+// ----- Days screens (proposal B-56) -----
+function drawDays(now, fix) {
+  const E = S.dayEd;
+  if (E.level === 'list') drawDayList(E);
+  else if (E.level === 'day') drawDayEdit(E);
+  else drawPicker(E, fix);
+}
+function helpLines(a, b) {
+  ctx.fillStyle = '#05080a'; ctx.fillRect(0, b ? 294 : 302, 240, b ? 26 : 18);
+  text(a, 120, b ? 305 : 315, 9.5, C.mute, 'center', 600); if (b) text(b, 120, 316, 9.5, C.mute, 'center', 600);
+}
+function selRow(y, h) { ctx.fillStyle = C.sel; ctx.fillRect(0, y, 240, h); ctx.fillStyle = C.acc; ctx.fillRect(0, y, 3, h); }
+function drawDayList(E) {
+  const n = dayCount(S.stops), changed = !sameStops(S.stops, PLAN_STOPS);
+  text('Days', 10, 40, 14, C.ink, 'left', 700);
+  text(changed ? 'changed on the device' : 'as planned', 230, 40, 10, changed ? C.warn : C.mute, 'right', 600);
+  const rowH = 40, top = 48, vis = 6, first = Math.max(0, Math.min(n + 1 - vis, E.idx - 2));
+  for (let r = first; r < Math.min(n + 1, first + vis); r++) {
+    const y = top + (r - first) * rowH, on = r === E.idx;
+    if (on) selRow(y, rowH - 2);
+    if (r === n) { text('Reset days to plan', 10, y + 24, 12, changed ? C.ink : C.grey, 'left', on ? 600 : 400); continue; }
+    const [a, b] = dayBounds(S.stops, r);
+    text('Day ' + (r + 1) + (r === S.activeDay ? ' •' : ''), 10, y + 16, 12, C.ink, 'left', 700);
+    text(fmtLen(b - a) + (opt.heights ? '  ' + climbText(a, b) : ''), 230, y + 16, 11, on ? C.acc : C.mute, 'right', 600);
+    text(cut(placeName(a) + ' → ' + placeName(b), 38), 10, y + 32, 10.5, C.mute, 'left');
+  }
+  helpLines('▲▼ choose · ▶ open · ◀ back · • active day');
+}
+function drawDayEdit(E) {
+  const n = dayCount(E.draft), [a, b] = dayBounds(E.draft, E.k), dirty = !sameStops(E.draft, S.stops);
+  text('Day ' + (E.k + 1) + ' of ' + n, 10, 40, 14, C.ink, 'left', 700);
+  if (dirty) text('not saved', 230, 40, 10, C.warn, 'right', 600);
+  [['Start', a, E.k === 0], ['End', b, false]].forEach(([lab, d, fixed], i) => {
+    const y = 46 + i * 36, on = E.line === i;
+    if (on) selRow(y, 34);
+    text(lab.toUpperCase() + (fixed ? ' · fixed: the route start' : ''), 10, y + 13, 9, C.mute, 'left', 600);
+    text(cut(placeName(d), 25), 10, y + 29, 13, fixed ? C.grey : C.ink, 'left', 600);
+    text('at ' + fmtLen(d), 230, y + 29, 10, C.mute, 'right');
+    if (on && !fixed) text('▶ change', 230, y + 13, 9, C.acc, 'right', 700);
+  });
+  text('Distance', 10, 136, 11, C.mute, 'left', 600); text(fmtLen(b - a), 230, 136, 14, C.ink, 'right', 700);
+  text('Height', 10, 156, 11, C.mute, 'left', 600);
+  text(opt.heights ? climbText(a, b) : 'not in the route file', 230, 156, opt.heights ? 13 : 11, opt.heights ? C.ink : C.grey, 'right', 600);
+  const on = E.line === 2; if (on) selRow(164, 24);
+  text('Save', 10, 180, 12, dirty ? C.acc : C.grey, 'left', 700);
+  if (!dirty) text('no changes', 230, 180, 10, C.grey, 'right');
+  const n0 = dayCount(S.stops);
+  const days = k => k + (k === 1 ? ' day' : ' days');
+  if (n !== n0) text('Saving: ' + days(n0) + ' → ' + days(n), 120, 203, 10, C.warn, 'center', 600);
+  drawOverview(0, 208, 240, 86, E.draft, E.k);
+  helpLines('▲▼ choose · ▶ change / save · ◀ back');
+}
+function drawPicker(E, fix) {
+  const res = applyPick(E), [a, b] = dayBounds(res.stops, res.k), m = E.pick.m;
+  const n0 = dayCount(E.draft), n1 = dayCount(res.stops);
+  text('Day ' + (E.k + 1) + ' · choose the ' + E.pick.which, 10, 36, 10, C.mute, 'left', 600);
+  text(cut(placeName(m, true), 28), 10, 54, 14, C.ink, 'left', 700);
+  text('Day ' + (res.k + 1) + ': ' + fmtLen(b - a) + (opt.heights ? '  ' + climbText(a, b) : ''), 10, 69, 11, C.acc, 'left', 600);
+  drawOverview(0, 74, 240, 122, res.stops, res.k, m);
+  if (n1 > n0) text('Adds Day ' + n1, 234, 88, 10, C.warn, 'right', 600);
+  else if (n1 < n0) text('Removes ' + (n0 - n1) + (n0 - n1 > 1 ? ' days' : ' day'), 234, 88, 10, C.warn, 'right', 600);
+  // a piece of the map, at the normal map scale, around the marker
+  const p = routeAt(Math.min(m, RLEN - 1e-6));
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 198, 240, 96); ctx.clip();
+  ctx.fillStyle = '#3a3f44'; ctx.fillRect(0, 198, 240, 96);
+  ctx.translate(120 - p.x, 246 - p.y); drawWorld(fix, res.stops, res.k);
+  ctx.restore();
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(120, 246, 9, 0, 7); ctx.stroke();
+  ctx.strokeStyle = '#111'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(120, 246, 9, 0, 7); ctx.stroke();
+  ctx.fillStyle = 'rgba(15,20,24,.8)'; ctx.fillRect(0, 198, 90, 14); text('Map at the marker', 4, 209, 9, C.ink, 'left', 600);
+  helpLines('◀ ▶ move (hold: faster) · ▲ ▼ next place', 'Select: OK · hold Select 1–3 s: cancel');
+}
+// The whole route as a line, without the map (fits on the screen): the chosen day magenta, day stops numbered
+function drawOverview(rx, ry, rw, rh, stops, hiK, marker) {
+  ctx.fillStyle = '#0a0e11'; ctx.fillRect(rx, ry, rw, rh);
+  const sc = Math.min((rw - 20) / (OV.x1 - OV.x0), (rh - 16) / (OV.y1 - OV.y0));
+  const ox = rx + (rw - (OV.x1 - OV.x0) * sc) / 2 - OV.x0 * sc, oy = ry + (rh - (OV.y1 - OV.y0) * sc) / 2 - OV.y0 * sc;
+  const P = p => [ox + p.x * sc, oy + p.y * sc];
+  const line = (pts, color, w, dash) => { ctx.beginPath(); pts.forEach((p, i) => { const [X, Y] = P(p); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }); ctx.strokeStyle = color; ctx.lineWidth = w; ctx.setLineDash(dash || []); ctx.stroke(); ctx.setLineDash([]); };
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  line(ROUTE, '#56606a', 2); line(SIDE, '#56606a', 1.5, [3, 3]);
+  const [a, b] = dayBounds(stops, hiK); line(routePath(a, b), '#e0179f', 3.5);
+  ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+  POINTS.forEach(p => { if (p.d === undefined) return; const [X, Y] = P(p); ctx.fillStyle = '#c9d1d6'; ctx.fillRect(X - 1.5, Y - 1.5, 3, 3); });
+  stops.forEach((sd, i) => { const [X, Y] = P(routeAt(sd)); ctx.fillStyle = '#fff'; ctx.fillRect(X - 3, Y - 3, 6, 6); text(String(i + 1), X + 5, Y - 3, 9, C.ink, 'left', 700); });
+  const [sx, sy] = P(ROUTE[0]); text('Start', sx - 4, sy + 11, 8, C.mute, 'left', 600);
+  if (hasFix(performance.now())) { const [X, Y] = P(S.pos); ctx.fillStyle = '#3d8bff'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(X, Y, 3, 0, 7); ctx.fill(); ctx.stroke(); }
+  if (marker !== undefined) {
+    const [X, Y] = P(routeAt(Math.min(marker, RLEN - 1e-6)));
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(X, Y, 6, 0, 7); ctx.stroke();
+  }
 }
 function drawHint(now) {
   const h = S.hint, held = now - h.start + CONFIG.hintMs;
