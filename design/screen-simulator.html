@@ -107,11 +107,15 @@ th { color: var(--muted); font-weight: 600; border-top: 0; }
       </div>
       <div class="row" style="margin-top:8px">
         <label>Battery <select id="optBatt"><option value="full">Full</option><option value="low">Low (3.5 V)</option><option value="empty">Empty (3.4 V)</option></select></label>
+        <label>Map <select id="optMap"><option value="16" selected>Real map, B: close-up (0.4 × 0.5 km), chosen (B-28)</option><option value="15">Real map, A: hiking-map detail (0.8 × 1 km)</option><option value="sketch">Sketch, works offline (about 6 × 8 km per screen)</option><option value="14">Real map, C: overview (1.6 × 2 km)</option></select></label>
+        <label>Map band <select id="optBand"><option value="500">0.5 km each side</option><option value="1000" selected>1 km each side (default)</option><option value="3000">3 km each side</option></select></label>
+        <label>SD card <select id="optCard"><option value="ok">In, plan OK</option><option value="none">Missing or removed</option><option value="full">Full</option><option value="damaged">Active plan damaged</option></select></label>
         <label>USB cable <select id="optUsb"><option value="none">Unplugged</option><option value="computer">Computer</option><option value="charger">Wall charger</option></select></label>
       </div>
       <div class="row" style="margin-top:10px">
         <button id="fresh">Fresh product: first time out of the box</button>
       </div>
+      <p style="margin:8px 0 0;color:var(--muted);font-size:12px">Map (B-28): the real map is OpenTopoMap, on a real trail above Chamonix (La Flégère to Lac Blanc, 2.8 km, walked fast). B is the detail chosen for the device; A and C are for comparison. This simulator page needs internet for the real map; the device itself works fully offline. Map band: the plan holds map only this far from the route; beyond it the screen is grey (pan, or try C, to see the edge). The plan's named points, days and track are shown only in the sketch. On a computer the screen is drawn larger than on the device (about 4 × 5.5 cm).</p>
       <p style="margin:8px 0 0;color:var(--muted);font-size:12px">Fresh product: factory settings, compass never calibrated, no position known, powered off. Hold Select 3 s to turn it on.</p>
     </div>
 
@@ -156,6 +160,9 @@ const TZ_DEFAULT = TZ.findIndex(z => z.min === 120);   // UTC+2, Alpine summer t
 const localNow = () => new Date(Date.now() + TZ[S.settings.tz].min * 60000).toISOString();   // local time from UTC and the setting
 
 const SETTINGS = [
+  { key: 'day', label: 'Day' },                 // B-56: first line; settings opens on it. Values come from the plan's days
+  { action: 'todayEnds', label: 'Today ends at' },     // B-56: list of places ahead; the active day ends at the one chosen
+  { action: 'resetDays', label: 'Reset days to plan' }, // B-56: undoes changes made on the device
   { key: 'brightness', label: 'Brightness', values: ['1', '2', '3', '4', '5'] },
   { key: 'timeout', label: 'Screen timeout', values: ['15 s', '30 s', '60 s', 'Never'], ms: [15000, 30000, 60000, 0] },
   { key: 'sleepAfter', label: 'Deep sleep after', values: ['2 min', '5 min', '15 min'], ms: [120000, 300000, 900000] },
@@ -163,18 +170,18 @@ const SETTINGS = [
   { key: 'tz', label: 'Time zone', values: TZ.map(z => z.label) },
   { key: 'logInt', label: 'Logging interval', values: ['1 s', '5 s', '10 s'] },
   { key: 'plan', label: 'Active plan', values: ['Tour du Mont Blanc', 'Haute Route', 'Test plan'] },
-  { key: 'day', label: 'Active day' },          // proposal B-56: values come from the plan's days
-  { action: 'days', label: 'Days' },            // proposal B-56: change the days on the trail
   { key: 'touch', label: 'Touch', values: ['On', 'Off'] },
   { action: 'compassCal', label: 'Compass calibration' },
   { action: 'touchCal', label: 'Touch calibration' },
   { action: 'fwUpdate', label: 'Firmware update' },
 ];
 
+const SETTING = key => SETTINGS.find(l => l.key === key);   // look settings up by key, not by line position
+
 const SUBSCREENS = {
   compassCal: ['Compass calibration'],   // drawn by drawCompassCal (B-13)
-  touchCal: ['Touch calibration', 'Touch the crosses as they', 'appear. (Flow: B-34, open)'],
-  fwUpdate: ['Firmware update', 'The device restarts as a USB', 'drive. Copy the new firmware', 'file onto it. (B-33, open)'],
+  touchCal: ['Touch calibration'],   // drawn by drawTouchCal (B-34)
+  fwUpdate: ['Firmware update', 'The device restarts as a USB', 'drive named RPI-RP2. Drag the', 'new .uf2 file onto it (B-33).', 'Device won\'t start? Press the', 'pinhole with a paperclip while', 'plugging in the cable.'],
 };
 
 function rules() {
@@ -203,8 +210,8 @@ function rules() {
     ['Heading', 'True north, marked T. The device works out the difference from magnetic north itself (World Magnetic Model, renewed about every 5 years).', 'Decided (B-14)', 'dec'],
     ['Battery low (3.5 V)', 'Warning; battery symbol turns orange', 'Decided', 'dec'],
     ['Battery empty (3.4 V)', 'Closes the track file and powers off. It cannot be turned on until charged.', 'Decided', 'dec'],
-    ['USB from a computer', 'SD card appears as a USB drive; "USB connected" screen. Recording stops (proposal).', 'Proposal (B-32)', 'prop'],
-    ['USB from a wall charger', 'Normal use while charging; "USB" shown instead of the battery level.', 'Proposal (B-31)', 'prop'],
+    ['USB from a computer', 'SD card appears as a USB drive; "USB connected" screen. While recording, the recording wins: "Computer connected. Recording continues. Up = pause and connect"; any other button keeps recording (the computer only charges). Up pauses and saves, and the drive appears. A press on a dark screen only wakes it (B-7), so Up in a pack cannot pause. After unplugging: "Resume recording? Right = resume", continuing the day\'s file.', 'Decided (B-32)', 'dec'],
+    ['USB from a wall charger', 'Normal use while charging, recording included; "USB" shown instead of the battery level. A computer is recognised by the USB handshake; a charger or power bank only gives power.', 'Decided (B-31)', 'dec'],
     ['No GPS fix', 'Last position greyed with its age, hollow marker, speed unavailable', 'Decided (B-44)', 'dec'],
     ['Altitude after a long break', 'Weather correction older than about 3 h: altitude greyed with "~" until the first good GPS fix, then it jumps to the corrected value. Here: after every power off.', 'Decided (B-15)', 'dec'],
     ['Altitude, never corrected', '"—" until the first good GPS fix (try "Fresh product")', 'Decided (B-15)', 'dec'],
@@ -215,12 +222,14 @@ function rules() {
     ['Track figures', 'Distance, Elapsed (all recording time), Moving (only while walking), Ascent, Descent. No average speed. Distance is added only while moving. Try "Hiker is standing still".', 'Decided (B-22)', 'dec'],
     ['GPS update rate', 'No setting: the device chooses it. The logging interval (1 / 5 / 10 s) is the one setting.', 'Decided (B-24)', 'dec'],
     ['Map: plan contents', 'One continuous route plus side lines (here a side trip to a summit). Named points with one marker style; names cut to about 12 letters.', 'Decided (B-27, B-56)', 'dec'],
-    ['Plan days', 'A day is a stretch of the route with its own start and end (here 3 days, ending at Rifugio Bonatti, Refuge Elena and the route end). A day can start further on than the day before ended; the stretch between is not walked. Screenshots belong to the whole plan.', 'Decided (B-56, part)', 'dec'],
-    ['Map: days', 'The active day is magenta and dashed; the other days thin and grey. Each day stop is marked "Day n end". The active day is shown bottom left.', 'Proposal (B-56)', 'prop'],
-    ['Settings: Active day', 'Left / Right choose which day is drawn magenta', 'Proposal (B-56)', 'prop'],
-    ['Settings: Days ▸', 'List of days with distance and height gain and loss, and "Reset days to plan". Right (or Select) opens a day: Start, End, totals, Save. Left goes back; unsaved changes ask for a second Left.', 'Proposal (B-56)', 'prop'],
-    ['Choosing a start or end', 'The whole route is drawn as a line, with a piece of the map at the marker. Left / Right move along the route (hold: faster); Up / Down jump to the next / previous named point, day stop, your position, or route start / end. Select confirms; hold Select 1–3 s and release cancels.', 'Proposal (B-56)', 'prop'],
-    ['Days touch in this sketch', 'Not yet updated: B-56 now allows a not-walked stretch between days and a Day 1 that starts after the route start; here days still touch. Moving a start moves the previous day\'s end. Day 1 starts at the route start. Ending the last day early adds a day; passing a later day stop removes that day. Heights are shown when the route file has them (try the option).', 'Proposal (B-56)', 'prop'],
+    ['Plan days', 'A day is a stretch of the route with its own start and end (here 3 days, ending at Rifugio Bonatti, Refuge Elena and the route end). Each day starts where the one before ended; stretches by car, bus or cable car are Future. Screenshots belong to the whole plan.', 'Decided (B-56)', 'dec'],
+    ['Map: days', 'Every day is drawn the same, magenta and dashed. Each day end is marked "Day n end". The active day is shown bottom left ("Day n of m").', 'Decided (B-56)', 'dec'],
+    ['Settings: Day', 'First line of settings; settings always opens on it. Left / Right change the active day at once, one press per day, no confirmation; it stops at Day 1 and the last day. The line shows where the day ends ("Day 2 of 3 › Refuge Elena"). Kept through sleep and power off; another plan starts at Day 1. The map shows "Day n of m".', 'Decided (B-56)', 'dec'],
+    ['Settings: Today ends at ▸', 'Shows where the active day ends. Right opens the places ahead on the route: named points and planned day ends, in route order, with the distance from your position and the height gain (when the route file has heights). Today\'s current end and the planned ends are marked. The last entry, "End here", ends the day at your position (needs a GPS fix). Right or Select chooses; the next day starts there. Ending the last day early adds a day; passing a later day end removes that day. Left goes back. The plan on the card is unchanged.', 'Decided (B-56)', 'dec'],
+    ['Settings: Reset days to plan', 'Right brings back the days as planned', 'Decided (B-56)', 'dec'],
+    ['Map detail and band', 'Close-up: one screen shows about 0.4 × 0.5 km (real map B in the options). The plan holds map only in a band along the route, 0.5 / 1 / 3 km each side, chosen per plan, default 1 km.', 'Decided (B-28)', 'dec'],
+    ['SD card problems', 'The device works without the card. No card: the map screen says so, and Right on Track says "No SD card: cannot record". Card removed or full while recording: recording stops with a message; the track so far is kept. Damaged plan: "Damaged" in settings; the map says "Plan can\'t be read".', 'Decided (B-29)', 'dec'],
+    ['Touch calibration', 'Forced once at the first power-on: touch 3 crosses. Any button skips it (default values; asked again at the next power-on), so a faulty touch layer cannot lock the user out. Comes before the compass prompt. Not repeated on a schedule; a settings line repeats it when taps land in the wrong place. Try "Fresh product".', 'Decided (B-34)', 'dec'],
     ['Map direction', 'Always north-up; the map never turns. The arrow shows which way the hiker faces.', 'Decided (B-26)', 'dec'],
     ['Map: lines', "Planned route magenta and dashed; today's walked track black and solid; a stretch without a GPS fix grey and dashed. Every line, the marker and the arrow have a thin white edge, so they stand out on any map, including screenshots that already carry red and blue trails. The track stays after recording stops.", 'Decided (B-23, B-50)', 'dec'],
     ['Recording without a GPS fix', 'No points written; "No GPS fix: track paused". Short loss: the line continues. Long loss (about 1 min; 10 s here): new part in the file, drawn as a grey dashed line; distance counts the straight line.', 'Decided (B-21)', 'dec'],
@@ -277,12 +286,9 @@ const dayCount = stops => stops.length + 1;
 const dayBounds = (stops, k) => [k ? stops[k - 1] : 0, k < stops.length ? stops[k] : RLEN];
 const dayOf = (d, stops) => stops.filter(s => s <= d).length;
 const sameStops = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 0.01);
-// Days always touch. Ending day k at d removes the later stops it passes; ending the last day early adds a day.
+// Days always touch (B-56). Ending day k at d removes the later stops it passes; ending the last day early adds a day.
 // A stop closer than MIN_DAY to another stop or to a route end merges with it, so no day is shorter than MIN_DAY.
 function setEnd(stops, k, d) { const keep = stops.slice(0, k); return d > RLEN - MIN_DAY ? keep : keep.concat([d], stops.slice(k + 1).filter(s => s > d + MIN_DAY)); }
-// Starting day k at d moves the end of day k-1; earlier stops it passes are removed.
-function setStart(stops, k, d) { const rest = stops.slice(k); return d < MIN_DAY ? rest : stops.slice(0, k - 1).filter(s => s < d - MIN_DAY).concat([d], rest); }
-const OV = (() => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; ROUTE.concat(SIDE).forEach(p => { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }); return { x0, y0, x1, y1 }; })();
 const shortName = n => n.length > 12 ? n.slice(0, 11) + '…' : n;   // names are cut to about 12 letters
 const HILLS =[[300, 300, 220, 1], [600, 520, 180, 2], [180, 620, 140, 3], [620, 160, 160, 4]].map(([cx, cy, rmax, seed]) => {
   const rings = [];
@@ -297,7 +303,7 @@ const HILLS =[[300, 300, 220, 1], [600, 520, 180, 2], [180, 620, 140, 3], [620, 
 // ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
-const opt = { fix: true, dist: false, still: false, batt: 'full', usb: 'none', heights: true };   // the outside world, set in the options panel
+const opt = { map: '16', band: 1000, card: 'ok', fix: true, dist: false, still: false, batt: 'full', usb: 'none', heights: true };   // the outside world, set in the options panel
 // The device as it leaves the factory. The page starts with it just turned on.
 function factoryState() {
   return {
@@ -310,7 +316,7 @@ function factoryState() {
     following: true, view: { x: 0, y: 0 },
     confirm: null, hint: null, toast: null,
     touch: true, settingsIdx: 0,
-    stops: PLAN_STOPS.slice(), activeDay: 0, dayEd: null,   // the days as changed on the device (B-56); the plan file stays as it is
+    stops: PLAN_STOPS.slice(), activeDay: 0, te: null,     // the days as changed on the device (B-56); the plan file stays as it is
     compassCal: false, calStart: 0, calDone: false,
     calPrompt: 'first',     // false | 'first' (never calibrated) | 'recal' (reading off for a while), B-13
     calSuspect: false, distSince: 0, recalOffered: false,
@@ -318,11 +324,15 @@ function factoryState() {
     altCorr: 'ok',          // weather correction of the altitude: ok | old (over about 3 h) | never (B-15)
     timeSet: true,          // GPS has set the device clock at least once (B-16)
     lastInput: performance.now(),
+    usbHold: null, resumeAsk: false,   // B-32
+    touchCalDone: true, tc: null,      // B-34: touch calibrated once; tc = { step, forced, compassAfter } while the crosses are shown
     peekUntil: 0,           // woken from screen off: goes off again at this time unless another press comes
   };
 }
 const S = Object.assign({ walk: 0, pos: null, heading: 0 }, factoryState());
 const onUsb = () => opt.usb !== 'none';
+// B-32: a computer gets the card only when no recording runs. usbHold: 'ask' (message shown) | 'charging' (kept recording, treated as a charger)
+const usbDrive = () => opt.usb === 'computer' && !S.usbHold;
 
 // ---------------------------------------------------------------------------
 // Logging and helpers
@@ -347,7 +357,6 @@ const latlon = p => ({ lat: 45.9 - p.y * 0.000045, lon: 6.8 + p.x * 0.000065 });
 const cardinal = deg => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8];
 const curSpeed = now => opt.still ? 0 : 3.2 + 0.6 * Math.sin(now / 5000);   // simulated GPS speed, km/h
 const fmtLen = px => { const m = px * M_PER_PX; return imperial() ? (m / 1609.34).toFixed(1) + ' mi' : (m / 1000).toFixed(1) + ' km'; };
-const climbText = (a, b) => { const c = climb(a, b); return '↑' + fmtAlt(c.up) + ' ↓' + fmtAlt(c.down); };
 const cut = (s, n) => s.length > n ? s.slice(0, n - 1) + '…' : s;
 const hereD = () => ((S.walk % RLEN) + RLEN) % RLEN;   // the hiker's place along the route
 function placeName(d, live) {
@@ -373,6 +382,7 @@ function startRecording() {
 }
 function stopRecording(reason) {
   S.recording = false; S.confirm = null;
+  if (S.usbHold) { S.usbHold = null; log('Recording stopped with a computer connected: the SD card appears on the computer (B-32)'); }
   toast('Recording stopped'); log('Recording stopped, file closed' + (reason ? ' (' + reason + ')' : ''));
 }
 // Proposal B-22: the dashboard speed switches between current and average-since-now
@@ -386,16 +396,16 @@ function endAvg(why) { if (S.avg) { S.avg = null; log('Speed averaging ended (' 
 // Action of a Select hold released between 1 and 3 s. Only the map has one.
 function currentAction() {
   if (S.confirm) return null;
-  if (S.sub === 'days' && S.dayEd.level === 'pick') return { label: 'Cancel', fn: () => { S.dayEd.level = 'day'; S.dayEd.pick = null; toast('Cancelled'); log('Choosing cancelled: nothing changed'); } };
   if (S.sub) return null;
   if (CONFIG.screens[S.screen] === 'Map') return { label: 'Re-centre', fn: () => { S.following = true; toast('Following position'); log('Map re-centred, following again'); } };
   return null;
 }
 function nextScreen() {
   if (S.confirm) { S.confirm = null; log('Stop recording cancelled'); return; }
-  if (S.sub === 'days') { daysInput('select'); return; }   // proposal B-56: inside Days, Select opens and confirms
+  if (S.sub === 'todayEnds') { todayEndsInput('select'); return; }   // B-56: Select chooses, like Right
   if (S.sub) { closeSub(); return; }
   S.screen = (S.screen + 1) % CONFIG.screens.length;
+  if (CONFIG.screens[S.screen] === 'Settings') S.settingsIdx = 0;   // B-56: settings opens on the Day line
   log('Next screen: ' + CONFIG.screens[S.screen]);
 }
 function direction(btn) {
@@ -405,18 +415,27 @@ function direction(btn) {
     else { S.confirm = null; log('Stop recording cancelled'); }
     return;
   }
-  if (S.sub === 'days') return daysInput(btn);
+  if (S.sub === 'todayEnds') return todayEndsInput(btn);
   if (S.sub) {
     if (btn === 'left') closeSub(); else log(btn + ': no effect here');
     return;
   }
   if (name === 'Track') {
     if (btn !== 'right') { log(btn + ': no effect on Track'); return; }
+    if (!S.recording && opt.card === 'none') { toast('No SD card: cannot record'); log('Right: no SD card, recording not possible (B-29)'); return; }
+    if (!S.recording && opt.card === 'full') { toast('Card full: cannot record'); log('Right: card full, recording not possible (B-29)'); return; }
     if (!S.recording) startRecording();
     else { S.confirm = { until: performance.now() + CONFIG.confirmMs }; log('Asked: stop recording?'); }
     return;
   }
   if (name === 'Map') {
+    if (opt.map !== 'sketch') {   // B-28 preview: pan the real map by 30 screen pixels
+      if (S.following) { S.realCenter = realHere(); S.following = false; log('Panning: stopped following'); }
+      const k = 2 ** (20 - +opt.map) * 30;
+      if (btn === 'up') S.realCenter.y -= k; if (btn === 'down') S.realCenter.y += k;
+      if (btn === 'left') S.realCenter.x -= k; if (btn === 'right') S.realCenter.x += k;
+      return;
+    }
     if (S.following) { S.view = { x: S.pos.x, y: S.pos.y }; S.following = false; log('Panning: stopped following'); }
     const step = 30;
     if (btn === 'up') S.view.y -= step; if (btn === 'down') S.view.y += step;
@@ -429,17 +448,26 @@ function direction(btn) {
     else {
       const line = SETTINGS[S.settingsIdx];
       if (line.action) {
-        if (btn === 'right') openSub(line.action); else log('left: nothing on this line');
+        if (btn !== 'right') { log('left: nothing on this line'); return; }
+        if (line.action === 'resetDays') {   // B-56
+          if (sameStops(S.stops, PLAN_STOPS)) { toast('Days are as planned'); log('Reset days: nothing changed on the device'); return; }
+          S.stops = PLAN_STOPS.slice(); S.activeDay = Math.min(S.activeDay, dayCount(S.stops) - 1);
+          toast('Days reset to plan'); log('Days reset to the plan: ' + dayCount(S.stops) + ' days'); return;
+        }
+        openSub(line.action);
         return;
       }
       if (line.key === 'touch') { setTouch(!S.touch); return; }
       if (line.key === 'day') {
-        const n = dayCount(S.stops); S.activeDay = (S.activeDay + (btn === 'right' ? 1 : -1) + n) % n;
-        log('Active day: Day ' + (S.activeDay + 1) + ' of ' + n); return;
+        // B-56: one press per day, no confirmation; stops at Day 1 and at the last day (no wrap)
+        const n = dayCount(S.stops), k = Math.max(0, Math.min(n - 1, S.activeDay + (btn === 'right' ? 1 : -1)));
+        if (k === S.activeDay) { toast(n === 1 ? 'The plan has one day' : k === 0 ? 'Already Day 1' : 'Already the last day'); return; }
+        S.activeDay = k; log('Day ' + (k + 1) + ' of ' + n + ', ends at ' + placeName(dayBounds(S.stops, k)[1])); return;
       }
       const n = line.values.length, d = btn === 'right' ? 1 : -1;
       S.settings[line.key] = (S.settings[line.key] + d + n) % n;
       log(line.label + ': ' + line.values[S.settings[line.key]]);
+      if (line.key === 'plan') { S.stops = PLAN_STOPS.slice(); S.activeDay = 0; log('Another plan: back to Day 1'); }   // B-56
     }
     return;
   }
@@ -449,78 +477,48 @@ function direction(btn) {
 function openSub(name) {
   S.sub = name;
   if (name === 'compassCal') { S.calStart = performance.now(); S.calDone = false; log('Compass calibration: turn the device slowly through every direction'); }
-  else if (name === 'days') { S.dayEd = { level: 'list', idx: S.activeDay }; log('Days: ' + dayCount(S.stops) + ' days'); }
+  else if (name === 'todayEnds') { S.te = { idx: 0 }; log('Today ends at: places ahead on the route'); }
+  else if (name === 'touchCal') { S.tc = { step: 0, forced: false, compassAfter: false }; log('Touch calibration: touch the 3 crosses'); }
   else log('Opened ' + name);
 }
 function closeSub() {
   if (S.sub === 'compassCal' && !S.calDone) log('Calibration stopped before the end: nothing saved');
-  S.sub = null; S.dayEd = null; log('Back to ' + CONFIG.screens[S.screen]);
+  if (S.sub === 'touchCal') { if (S.tc && S.tc.step < 3) log('Touch calibration not finished: nothing saved'); if (S.tc && S.tc.compassAfter) S.calPrompt = S.tc.compassAfter; S.tc = null; }
+  S.sub = null; S.te = null; log('Back to ' + CONFIG.screens[S.screen]);
 }
 // ---------------------------------------------------------------------------
-// Days (proposal B-56): list of days -> one day (Start, End, Save) -> choosing a place on the route
+// Today ends at (B-56): the places ahead on the route; choosing one moves the active day's end there
 // ---------------------------------------------------------------------------
-function pickRange(E) { const [a, b] = dayBounds(E.draft, E.k); return E.pick.which === 'start' ? [0, b - MIN_DAY] : [a + MIN_DAY, RLEN]; }
-function applyPick(E) {   // the days as they would be if the marker were confirmed now
-  const m = E.pick.m;
-  if (E.pick.which === 'end') return { stops: setEnd(E.draft, E.k, m), k: E.k };
-  const stops = setStart(E.draft, E.k, m); return { stops, k: m < MIN_DAY ? 0 : stops.indexOf(m) + 1 };
+function todayEndsList() {
+  const fix = hasFix(performance.now()), here = hereD(), [a, b] = dayBounds(S.stops, S.activeDay);
+  const from = Math.max(here, a) + 0.5, seen = new Set(), items = [];
+  const add = (d, name) => { const key = Math.round(d); if (d <= from || seen.has(key)) return; seen.add(key); items.push({ d, name }); };
+  POINTS.forEach(p => { if (p.d !== undefined) add(p.d, p.name); });
+  PLAN_STOPS.forEach(d => add(d, placeName(d)));
+  add(RLEN, 'Route end');
+  items.sort((x, y) => x.d - y.d);
+  items.forEach(it => {
+    it.planned = PLAN_STOPS.findIndex(d => Math.abs(d - it.d) < 1) + 1 || (Math.abs(it.d - RLEN) < 1 ? dayCount(PLAN_STOPS) : 0);   // planned Day n end
+    it.current = Math.abs(it.d - b) < 1;
+  });
+  items.push({ d: here, name: 'End here', here: true, ok: fix && here > a + MIN_DAY });
+  return items;
 }
-function jumpTargets(E) {
-  const t = POINTS.filter(p => p.d !== undefined).map(p => p.d);
-  E.draft.forEach(s => t.push(s)); PLAN_STOPS.forEach(s => t.push(s));
-  t.push(0, RLEN);
-  if (hasFix(performance.now())) t.push(hereD());
-  return t.sort((a, b) => a - b);
-}
-function daysInput(btn) {
-  const E = S.dayEd, now = performance.now();
-  if (E.level === 'list') {
-    const n = dayCount(S.stops);
-    if (btn === 'up') E.idx = Math.max(0, E.idx - 1);
-    else if (btn === 'down') E.idx = Math.min(n, E.idx + 1);
-    else if (btn === 'left') closeSub();
-    else if (E.idx === n) {
-      if (sameStops(S.stops, PLAN_STOPS)) { toast('Days are as planned'); return; }
-      S.stops = PLAN_STOPS.slice(); S.activeDay = Math.min(S.activeDay, dayCount(S.stops) - 1);
-      toast('Days reset to plan'); log('Days reset to the plan: ' + dayCount(S.stops) + ' days');
-    } else { S.dayEd = { level: 'day', k: E.idx, line: 1, draft: S.stops.slice(), warnUntil: 0 }; log('Day ' + (E.idx + 1) + ' opened'); }
-    return;
-  }
-  if (E.level === 'day') {
-    if (btn === 'up') E.line = Math.max(0, E.line - 1);
-    else if (btn === 'down') E.line = Math.min(2, E.line + 1);
-    else if (btn === 'left') {
-      const dirty = !sameStops(E.draft, S.stops);
-      if (dirty && now > E.warnUntil) { E.warnUntil = now + 3000; toast('Not saved · Left again to discard'); return; }
-      if (dirty) log('Changes to the day discarded');
-      S.dayEd = { level: 'list', idx: Math.min(E.k, dayCount(S.stops) - 1) };
-    } else {
-      const [a, b] = dayBounds(E.draft, E.k);
-      if (E.line === 0) {
-        if (E.k === 0) { toast('Day 1 starts at the route start'); log('Day 1 always starts at the start of the route'); return; }
-        E.level = 'pick'; E.pick = { which: 'start', m: a }; log('Choose where Day ' + (E.k + 1) + ' starts');
-      } else if (E.line === 1) { E.level = 'pick'; E.pick = { which: 'end', m: b }; log('Choose where Day ' + (E.k + 1) + ' ends'); }
-      else {
-        if (sameStops(E.draft, S.stops)) { toast('No changes to save'); return; }
-        const n0 = dayCount(S.stops); S.stops = E.draft.slice(); const n1 = dayCount(S.stops);
-        S.activeDay = Math.min(S.activeDay, n1 - 1);
-        toast('Saved'); log('Days saved: ' + (n1 === n0 ? n1 + ' days' : n0 + ' → ' + n1 + ' days') + '. The plan file on the card is unchanged.');
-        S.dayEd = { level: 'list', idx: E.k };
-      }
-    }
-    return;
-  }
-  // choosing a place: Left / Right move, Up / Down jump, Select confirms
-  const [lo, hi] = pickRange(E), m = E.pick.m;
-  if (btn === 'left' || btn === 'right') E.pick.m = Math.max(lo, Math.min(hi, m + (btn === 'right' ? 4 : -4)));
-  else if (btn === 'up' || btn === 'down') {
-    const t = jumpTargets(E).filter(d => d >= lo - 0.01 && d <= hi + 0.01);
-    const next = btn === 'up' ? t.find(d => d > m + 0.5) : t.reverse().find(d => d < m - 0.5);
-    if (next !== undefined) E.pick.m = next; else toast(btn === 'up' ? 'Nothing further ahead' : 'Nothing further back');
-  } else {
-    const res = applyPick(E), n0 = dayCount(E.draft);
-    log('Day ' + (res.k + 1) + ' ' + E.pick.which + ': ' + placeName(m, true) + (dayCount(res.stops) !== n0 ? ' (' + n0 + ' days → ' + dayCount(res.stops) + ')' : '') + '. Not saved yet');
-    E.draft = res.stops; E.k = res.k; E.level = 'day'; E.pick = null;
+function todayEndsInput(btn) {
+  const E = S.te, items = todayEndsList();
+  E.idx = Math.min(E.idx, items.length - 1);
+  if (btn === 'up') E.idx = Math.max(0, E.idx - 1);
+  else if (btn === 'down') E.idx = Math.min(items.length - 1, E.idx + 1);
+  else if (btn === 'left') closeSub();
+  else {   // Right or Select: choose
+    const it = items[E.idx];
+    if (it.here && !it.ok) { toast(hasFix(performance.now()) ? 'Too close to the day start' : 'No GPS fix'); return; }
+    const n0 = dayCount(S.stops), k = S.activeDay;
+    S.stops = setEnd(S.stops, k, it.d); const n1 = dayCount(S.stops);
+    toast('Day ' + (k + 1) + ' ends at ' + cut(it.here ? 'your position' : it.name, 18));
+    log('Day ' + (k + 1) + ' now ends at ' + (it.here ? 'the current position' : it.name) + '; the next day starts there'
+        + (n1 !== n0 ? ' (' + n0 + ' days → ' + n1 + ')' : '') + '. The plan on the card is unchanged.');
+    closeSub();
   }
 }
 function setCompassCal(on) { S.compassCal = on; document.getElementById('optCal').checked = on; }
@@ -533,8 +531,8 @@ function batteryEmpty() {
 function freshProduct() {
   Object.keys(pending).forEach(b => { clearTimeout(pending[b]); delete pending[b]; });
   clearTimeout(sel.hintT); clearTimeout(sel.offT); if (wakeT) { clearTimeout(wakeT); wakeT = null; }
-  Object.assign(S, factoryState(), { power: 'poweroff', calPrompt: false, fixSinceWake: false, altCorr: 'never', timeSet: false });
-  opt.batt = 'full'; opt.usb = 'none';
+  Object.assign(S, factoryState(), { power: 'poweroff', calPrompt: false, fixSinceWake: false, altCorr: 'never', timeSet: false, touchCalDone: false });
+  opt.batt = 'full'; opt.usb = 'none'; opt.card = 'ok'; document.getElementById('optCard').value = 'ok';
   document.getElementById('optBatt').value = 'full'; document.getElementById('optUsb').value = 'none';
   setCompassCal(false); setDisturbed(false);
   log('Fresh product: factory settings, compass never calibrated, no position known. Hold Select 3 s to turn it on.');
@@ -561,6 +559,10 @@ function wake() {
     log('Woke from ' + (from === 'sleep' ? 'deep sleep' : 'power off') + ': Dashboard, GPS searching');
     // Simulated: every power off counts as a long break (real limit: about 3 h since the last correction)
     if (from === 'poweroff' && S.altCorr === 'ok') { S.altCorr = 'old'; log('Altitude correction is old: altitude shown greyed with "~" until the first good fix'); }
+    if (from === 'poweroff' && !S.touchCalDone) {   // B-34: forced at power-on until done; the compass prompt comes after it
+      S.sub = 'touchCal'; S.tc = { step: 0, forced: true, compassAfter: S.calPrompt }; S.calPrompt = false;
+      log('Touch not calibrated: touch the 3 crosses. Any button: skip (default values, asked again at the next power-on)');
+    }
   } else if (from === 'screenoff') {
     S.peekUntil = now + CONFIG.peekMs;
     log('Screen on, ' + CONFIG.screens[S.screen] + '. Press again within 5 s to keep it on');
@@ -594,7 +596,21 @@ function press(btn) {
   if (S.power !== 'on') { wake(); swallow.add(btn); return; }
   if (S.peekUntil) { S.peekUntil = 0; log('Second press: screen stays on'); }
   S.lastInput = performance.now();
-  if (opt.usb === 'computer') { swallow.add(btn); log(btn + ': USB connected, buttons do nothing until unplugged'); return; }
+  if (usbDrive()) { swallow.add(btn); log(btn + ': USB connected, buttons do nothing until unplugged'); return; }
+  if (S.usbHold === 'ask') {   // B-32: reached only with the screen on; a wake press never gets here (B-7)
+    swallow.add(btn);
+    if (btn === 'up') { S.usbHold = null; stopRecording('paused for the computer'); S.resumeAsk = 'pending'; log('Recording paused, saved: the SD card appears on the computer'); }
+    else { S.usbHold = 'charging'; log('Recording continues; the computer only charges the device. Stop recording on Track to connect.'); }
+    return;
+  }
+  if (S.resumeAsk === true) {
+    S.resumeAsk = false; swallow.add(btn);
+    if (btn === 'right') { startRecording(); log('Recording resumed after the computer'); } else log('Recording stays paused');
+    return;
+  }
+  if (S.sub === 'touchCal' && S.tc && S.tc.forced) {   // B-34: buttons always work, so a faulty touch layer cannot lock the user out
+    swallow.add(btn); log('Touch calibration skipped: default values; asked again at the next power-on'); closeSub(); return;
+  }
   if (S.calPrompt) {
     S.calPrompt = false; swallow.add(btn);
     if (btn === 'right') openSub('compassCal'); else log('Calibration: later (asked again at the next wake)');
@@ -669,6 +685,11 @@ canvas.addEventListener('pointerdown', e => {
   const x = Math.round((e.clientX - r.left) / r.width * 240), y = Math.round((e.clientY - r.top) / r.height * 320);
   if (S.power !== 'on') { log('Touch at ' + x + ',' + y + ': ignored, touch never wakes the device'); return; }
   if (!S.touch) { log('Touch at ' + x + ',' + y + ': ignored, touch is off'); return; }
+  if (S.sub === 'touchCal' && S.tc) {   // B-34: each touch is taken as the cross shown
+    S.tc.step++; log('Cross ' + S.tc.step + ' of 3 touched');
+    if (S.tc.step === 3) { S.touchCalDone = true; toast('Touch calibrated'); log('Touch calibration complete: saved in the device'); closeSub(); }
+    return;
+  }
   if (CONFIG.screens[S.screen] === 'Dashboard' && !S.sub && !S.calPrompt && !S.confirm && opt.usb !== 'computer' && x >= 120 && y >= 128 && y <= 178) { log('Touch on the speed'); toggleAvg(); return; }
   log('Touch at ' + x + ',' + y + ': no gesture defined here yet (product.md question 8)');
 });
@@ -678,6 +699,21 @@ document.getElementById('optCal').addEventListener('change', e => { setCompassCa
 document.getElementById('optFix').addEventListener('change', e => { opt.fix = e.target.checked; log(opt.fix ? 'GPS fix restored' : 'GPS fix lost'); });
 document.getElementById('optDist').addEventListener('change', e => { opt.dist = e.target.checked; log(opt.dist ? 'Compass reading off (for example the device was magnetised)' : 'Compass reading normal again'); });
 document.getElementById('optStill').addEventListener('change', e => { opt.still = e.target.checked; log(opt.still ? 'Hiker stops: speed 0, moving time and distance stand still' : 'Hiker walks again'); });
+document.getElementById('optBand').addEventListener('change', e => { opt.band = +e.target.value; log('Map band: ' + opt.band / 1000 + ' km each side of the route (chosen per plan in the plan tool, B-28)'); });
+document.getElementById('optCard').addEventListener('change', e => {   // B-29
+  opt.card = e.target.value;
+  if (opt.card === 'ok') { log('SD card in, plan OK'); return; }
+  if (opt.card === 'damaged') { log('Active plan damaged: map screen says "Plan can\'t be read"; other screens work normally'); return; }
+  if (S.recording) {
+    stopRecording(opt.card === 'none' ? 'SD card removed' : 'card full');
+    toast(opt.card === 'none' ? 'SD card removed: recording stopped' : 'Card full: recording stopped');
+    log('The track up to now is kept: it is written to the card every few seconds');
+  } else log(opt.card === 'none' ? 'No SD card: the device works, but cannot record or show the map' : 'Card full: cannot record');
+});
+document.getElementById('optMap').addEventListener('change', e => {
+  opt.map = e.target.value; S.following = true; S.realCenter = null;
+  log(opt.map === 'sketch' ? 'Map: sketch' : 'Map: real OpenTopoMap, ' + REAL_LEVELS[opt.map]);
+});
 document.getElementById('optBatt').addEventListener('change', e => {
   opt.batt = e.target.value;
   if (opt.batt === 'full') { log('Battery full'); return; }
@@ -687,12 +723,17 @@ document.getElementById('optBatt').addEventListener('change', e => {
 });
 document.getElementById('optUsb').addEventListener('change', e => {
   opt.usb = e.target.value;
-  if (opt.usb === 'computer') {
-    if (S.recording) stopRecording('USB connected (proposal B-32)');
-    S.confirm = null; S.calPrompt = false; S.sub = null;
+  if (opt.usb === 'computer' && S.recording) {   // B-32: the recording wins
+    S.usbHold = 'ask'; S.confirm = null; S.calPrompt = false; S.resumeAsk = false;
+    if (S.power === 'dim' || S.power === 'screenoff') S.power = 'on';
+    log('Computer connected while recording: recording continues. Up = pause and connect');
+  } else if (opt.usb === 'computer') {
+    S.usbHold = null; S.confirm = null; S.calPrompt = false; S.sub = null; S.resumeAsk = false;
     log('USB from a computer: the SD card appears as a USB drive');
-  } else if (opt.usb === 'charger') log('USB from a wall charger: charging, normal use (proposal B-31)');
+  } else if (opt.usb === 'charger') log('USB from a wall charger: no handshake, so charging and normal use (B-31)');
   else {
+    S.usbHold = null;
+    if (S.resumeAsk === 'pending') { S.resumeAsk = true; if (S.power !== 'on') S.power = 'on'; log('Unplugged after a pause for the computer: asks to resume'); }
     log('USB unplugged: back to normal');
     if (opt.batt === 'empty' && S.power !== 'poweroff') batteryEmpty();
   }
@@ -747,15 +788,6 @@ function tick(now) {
       S.lastRecPoint = now;
     }
   }
-  // choosing a place on the route: holding Left / Right moves the marker, faster the longer it is held (B-56)
-  if (S.sub === 'days' && S.dayEd && S.dayEd.level === 'pick' && S.power === 'on') {
-    for (const b of ['left', 'right']) {
-      if (down[b] === undefined || stuck.has(b) || swallow.has(b) || now - down[b] < 350) continue;
-      const v = 15 + 85 * Math.min(1, (now - down[b] - 350) / 2500), [lo, hi] = pickRange(S.dayEd);
-      S.dayEd.pick.m = Math.max(lo, Math.min(hi, S.dayEd.pick.m + (b === 'right' ? 1 : -1) * v * dt / 1000));
-      S.lastInput = now;
-    }
-  }
   if (S.confirm && now > S.confirm.until) { S.confirm = null; log('Stop recording question timed out: still recording'); }
 
   if (S.sub === 'compassCal' && !S.calDone && now - S.calStart >= CONFIG.calMs) {
@@ -790,7 +822,7 @@ function tick(now) {
   if (S.peekUntil && now > S.peekUntil) { S.peekUntil = 0; S.power = 'screenoff'; log('No second press: screen off again'); }
 
   // screen timeout, dim, off, deep sleep (stuck buttons do not keep the device awake)
-  const tMs = SETTINGS[1].ms[S.settings.timeout], sleepMs = SETTINGS[2].ms[S.settings.sleepAfter], idle = now - S.lastInput;
+  const tMs = SETTING('timeout').ms[S.settings.timeout], sleepMs = SETTING('sleepAfter').ms[S.settings.sleepAfter], idle = now - S.lastInput;
   if (Object.keys(down).every(b => stuck.has(b))) {
     if (S.power === 'on' && tMs && idle > tMs) { S.power = 'dim'; log('Screen dimmed'); }
     if (S.power === 'dim' && idle > tMs + CONFIG.dimToOffMs) { S.power = 'screenoff'; log('Screen off'); }
@@ -822,11 +854,13 @@ function draw(now, fix) {
   if (S.power === 'screenoff' || S.power === 'sleep' || S.power === 'poweroff') return;
 
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, 240, 320);
-  if (opt.usb === 'computer') { drawUsb(); drawStatus(now); return; }
+  if (usbDrive()) { drawUsb(); drawStatus(now); return; }
   if (S.sub) drawSub(now, fix); else [drawDashboard, drawMap, drawTrack, drawSettings][S.screen](now, fix);
   drawStatus(now);
   if (S.confirm) drawConfirm(now);
   if (S.calPrompt) drawCalPrompt();
+  if (S.usbHold === 'ask') drawBox(C.acc, 'Computer connected', 'Recording continues.', '▲ Up: pause and connect', 'Any other button: keep recording');
+  if (S.resumeAsk === true) drawBox(C.acc, 'Recording paused', 'for the computer.', '▶ Right: resume', 'Any other button: stay paused');
   if (S.hint) drawHint(now);
   if (S.toast && now < S.toast.until) drawToast(S.toast.text);
 }
@@ -889,8 +923,15 @@ function drawMap(now, fix) {
   const vx = S.following ? S.pos.x : S.view.x, vy = S.following ? S.pos.y : S.view.y;
   ctx.save(); ctx.beginPath(); ctx.rect(0, 22, 240, 298); ctx.clip();
   ctx.fillStyle = '#3a3f44'; ctx.fillRect(0, 22, 240, 298);
-  ctx.translate(120 - vx, 171 - vy);
-  drawWorld(fix, S.stops, S.activeDay);
+  if (opt.card === 'none' || opt.card === 'damaged') {   // B-29: no map to show
+    ctx.restore();
+    const lines = opt.card === 'none' ? ['No SD card', 'Insert the card to see the map.', 'Everything else works.'] : ['Plan can\'t be read', 'Prepare it again', 'in the plan tool.'];
+    text(lines[0], 120, 150, 16, C.warn, 'center', 700);
+    text(lines[1], 120, 176, 12, C.mute, 'center'); text(lines[2], 120, 194, 12, C.mute, 'center');
+    return;
+  }
+  if (opt.map !== 'sketch') drawReal(fix);
+  else { ctx.translate(120 - vx, 171 - vy); drawWorld(fix, S.stops); }
   ctx.restore();
   // compass rose (north-up)
   ctx.fillStyle = 'rgba(15,20,24,.75)'; ctx.beginPath(); ctx.arc(220, 42, 12, 0, 7); ctx.fill();
@@ -899,7 +940,7 @@ function drawMap(now, fix) {
     ctx.fillStyle = 'rgba(15,20,24,.85)'; ctx.fillRect(0, 22, 200, 20);
     text(S.lastFix && S.fixSinceWake ? 'No GPS fix · last fix ' + age(now - S.lastFix.t) + ' ago' : 'No GPS fix', 8, 36, 11, C.warn, 'left', 600);
   }
-  // proposal B-56: which day is shown
+  // B-56: which day is active
   const dl = 'Day ' + (S.activeDay + 1) + ' of ' + dayCount(S.stops), dy = S.following ? 298 : 276;
   ctx.font = '600 11px system-ui, sans-serif'; const dw = ctx.measureText(dl).width + 12;
   ctx.fillStyle = 'rgba(15,20,24,.85)'; ctx.fillRect(4, dy, dw, 18); text(dl, 10, dy + 13, 11, C.ink, 'left', 600);
@@ -913,19 +954,78 @@ function strokePath(pts, edgeW, color, w, dash) {
   ctx.setLineDash([]); ctx.strokeStyle = '#fff'; ctx.lineWidth = edgeW; ctx.stroke();
   ctx.setLineDash(dash || []); ctx.strokeStyle = color; ctx.lineWidth = w; ctx.stroke(); ctx.setLineDash([]);
 }
-// The map in map coordinates (the caller translates). stops / hiK: the days to draw and the one drawn magenta.
-function drawWorld(fix, stops, hiK) {
+// ---------------------------------------------------------------------------
+// B-28 preview: a real map (OpenTopoMap) at the three levels of detail asked about, on a real trail.
+// Each level is one map zoom level drawn 1:1 on the 240 x 320 screen, so nothing is rescaled.
+// Trail: La Flégère to Lac Blanc above Chamonix, from BRouter (hiking profile), 2.8 km, 488 m ascent.
+// ---------------------------------------------------------------------------
+const REAL_LEVELS = { 15: 'A: hiking-map detail', 16: 'B: close-up', 14: 'C: overview' };
+const REAL_TRAIL = [[45.96135,6.88776],[45.96146,6.88778],[45.96164,6.88788],[45.96175,6.88798],[45.96192,6.88761],[45.96199,6.88744],[45.96193,6.88719],[45.9619,6.8869],[45.9619,6.88674],[45.96195,6.8865],[45.96199,6.88635],[45.962,6.88629],[45.96199,6.88624],[45.96224,6.88605],[45.96254,6.88592],[45.96269,6.88581],[45.96305,6.88573],[45.96323,6.88581],[45.96333,6.88576],[45.96345,6.88589],[45.96352,6.88593],[45.96361,6.88599],[45.96395,6.88615],[45.96401,6.88619],[45.96404,6.88623],[45.9641,6.8863],[45.96409,6.88598],[45.96413,6.88577],[45.96415,6.88573],[45.96418,6.88571],[45.96424,6.88572],[45.96442,6.8858],[45.96451,6.88589],[45.96462,6.88612],[45.96467,6.88619],[45.96479,6.88623],[45.96493,6.88626],[45.96511,6.88636],[45.96523,6.88648],[45.96554,6.8872],[45.9656,6.88731],[45.96567,6.88734],[45.96578,6.88731],[45.96591,6.88724],[45.96616,6.88705],[45.96631,6.88696],[45.96644,6.88692],[45.9665,6.88688],[45.96653,6.88687],[45.96656,6.88688],[45.96659,6.88692],[45.96663,6.88706],[45.96665,6.88708],[45.96669,6.88705],[45.96672,6.88693],[45.96674,6.8869],[45.96677,6.88687],[45.9668,6.88687],[45.96729,6.88711],[45.96736,6.88713],[45.96747,6.88715],[45.96749,6.88716],[45.96751,6.88717],[45.96752,6.8872],[45.96754,6.88723],[45.96757,6.88726],[45.96764,6.88728],[45.96769,6.88726],[45.96775,6.88727],[45.96784,6.88725],[45.96789,6.88721],[45.96805,6.88715],[45.96807,6.88715],[45.96808,6.88719],[45.9681,6.88721],[45.96825,6.88733],[45.96826,6.88736],[45.96828,6.88738],[45.96832,6.88739],[45.96834,6.88742],[45.9684,6.88743],[45.9685,6.88742],[45.96852,6.88739],[45.96857,6.88736],[45.96869,6.88736],[45.96874,6.88737],[45.96878,6.88736],[45.96886,6.88733],[45.96891,6.88733],[45.96895,6.8873],[45.96897,6.88731],[45.969,6.88732],[45.96903,6.88735],[45.96905,6.88736],[45.96909,6.88734],[45.96915,6.88734],[45.96916,6.88736],[45.96917,6.8874],[45.9692,6.88742],[45.96923,6.88744],[45.96932,6.88746],[45.96931,6.88752],[45.96933,6.88757],[45.96935,6.88762],[45.96938,6.88769],[45.96941,6.88772],[45.96944,6.88772],[45.96954,6.88778],[45.96958,6.88781],[45.96961,6.88788],[45.96965,6.8879],[45.9697,6.8879],[45.96979,6.88806],[45.96982,6.88816],[45.96982,6.88826],[45.96983,6.88834],[45.96983,6.88853],[45.96985,6.88868],[45.96984,6.88877],[45.96978,6.88905],[45.96978,6.88916],[45.96978,6.88923],[45.96979,6.88927],[45.96983,6.88931],[45.96995,6.88932],[45.96998,6.88933],[45.97004,6.88937],[45.97009,6.88942],[45.97014,6.88952],[45.97022,6.8896],[45.97027,6.8897],[45.97036,6.88976],[45.97048,6.88988],[45.97055,6.88998],[45.97071,6.89011],[45.97072,6.89012],[45.97072,6.89017],[45.97073,6.8902],[45.97077,6.89026],[45.97091,6.89034],[45.97104,6.89046],[45.97114,6.89054],[45.97122,6.89062],[45.97133,6.89081],[45.9715,6.89113],[45.97171,6.8914],[45.97178,6.89149],[45.97179,6.89153],[45.97179,6.89159],[45.97178,6.89173],[45.97178,6.89177],[45.97185,6.89187],[45.97186,6.89198],[45.97201,6.89204],[45.9721,6.89207],[45.97214,6.89211],[45.97226,6.89223],[45.97233,6.89226],[45.97236,6.89229],[45.97238,6.89233],[45.97245,6.89242],[45.97259,6.89251],[45.97266,6.89257],[45.97267,6.89258],[45.97268,6.89256],[45.97273,6.89246],[45.97275,6.89245],[45.97277,6.89246],[45.9728,6.8925],[45.97284,6.89259],[45.97288,6.89271],[45.97296,6.89283],[45.97298,6.89285],[45.97301,6.89286],[45.97305,6.89286],[45.97319,6.89288],[45.9733,6.89289],[45.97346,6.89292],[45.97362,6.89301],[45.97367,6.89312],[45.97369,6.89314],[45.9737,6.89308],[45.9737,6.89307],[45.97372,6.89312],[45.97373,6.89309],[45.97371,6.89303],[45.97372,6.89302],[45.97376,6.89308],[45.97378,6.89313],[45.9738,6.89315],[45.97382,6.89321],[45.97382,6.89322],[45.97383,6.89321],[45.97383,6.89315],[45.97382,6.89307],[45.97383,6.89301],[45.97384,6.89301],[45.97385,6.89302],[45.97387,6.89309],[45.97393,6.89314],[45.97398,6.89316],[45.974,6.89317],[45.97401,6.89317],[45.97402,6.8931],[45.97404,6.89307],[45.97409,6.89307],[45.97413,6.89307],[45.97416,6.89309],[45.97419,6.89312],[45.97421,6.89317],[45.97425,6.89328],[45.97427,6.89329],[45.97434,6.89332],[45.97446,6.89335],[45.97452,6.89335],[45.97455,6.89336],[45.97459,6.89337],[45.97464,6.89335],[45.97476,6.89318],[45.97478,6.89316],[45.97481,6.89315],[45.9749,6.89314],[45.97502,6.89304],[45.97507,6.89303],[45.97511,6.89304],[45.97513,6.89303],[45.97515,6.89297],[45.97517,6.89296],[45.97523,6.89295],[45.9753,6.89293],[45.97541,6.89294],[45.97557,6.89301],[45.97558,6.89302],[45.97568,6.89313],[45.97577,6.89318],[45.97587,6.89319],[45.97592,6.89317],[45.97605,6.89315],[45.9761,6.89313],[45.97614,6.89308],[45.97616,6.89309],[45.97617,6.89314],[45.97618,6.89316],[45.97619,6.89316],[45.97622,6.89312],[45.97626,6.89302],[45.97633,6.89291],[45.97643,6.89287],[45.97645,6.89285],[45.97664,6.8928],[45.97674,6.89274],[45.97677,6.89271],[45.9768,6.89271],[45.97683,6.89272],[45.97691,6.89282],[45.97695,6.89284],[45.977,6.89284],[45.97703,6.89283],[45.97706,6.89282],[45.97709,6.89273],[45.97712,6.8927],[45.9772,6.89265],[45.97722,6.89265],[45.97728,6.8927],[45.97731,6.8927],[45.97733,6.89269],[45.97736,6.89268],[45.97751,6.89268],[45.97751,6.89267],[45.97748,6.89251],[45.97748,6.89246],[45.9775,6.89244],[45.97752,6.89244],[45.9776,6.89249],[45.97772,6.89251],[45.97774,6.89253],[45.97784,6.89262],[45.97788,6.89263],[45.97795,6.8926],[45.97799,6.89258],[45.97799,6.89252],[45.97795,6.89245],[45.9779,6.89232],[45.97789,6.89224],[45.97789,6.89217],[45.97792,6.89206],[45.97794,6.89202],[45.97797,6.89198],[45.97803,6.89197],[45.97806,6.89198],[45.97812,6.89203],[45.97818,6.89205],[45.97821,6.89204],[45.97827,6.89191],[45.97832,6.89187],[45.97838,6.89184],[45.97841,6.8918],[45.97846,6.89173],[45.97848,6.89171],[45.97858,6.89167],[45.97862,6.8916],[45.97869,6.89155],[45.97871,6.89156],[45.97873,6.89161],[45.97876,6.89162],[45.97887,6.89166],[45.9789,6.89164],[45.97904,6.89161],[45.9791,6.89157],[45.97917,6.89149],[45.97924,6.89148],[45.9793,6.89147],[45.97936,6.89147],[45.97942,6.89145],[45.97948,6.89139],[45.9795,6.8914],[45.97959,6.89141],[45.97962,6.89142],[45.97966,6.8914],[45.97969,6.89141],[45.97971,6.89154],[45.97974,6.8916],[45.97977,6.89162],[45.97978,6.89161]];
+const mercX = lon => (lon + 180) / 360 * 256 * 2 ** 20;   // world pixels at zoom 20
+const mercY = lat => { const r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * 256 * 2 ** 20; };
+const REAL_W = REAL_TRAIL.map(([la, lo]) => ({ x: mercX(lo), y: mercY(la) }));
+const REAL_M_PER_W = 40075016.686 * Math.cos(45.97 * Math.PI / 180) / (256 * 2 ** 20);   // metres per zoom-20 pixel here
+const REAL_CUM = [0];
+for (let i = 1; i < REAL_W.length; i++) REAL_CUM.push(REAL_CUM[i - 1] + Math.hypot(REAL_W[i].x - REAL_W[i - 1].x, REAL_W[i].y - REAL_W[i - 1].y));
+const REAL_LEN = REAL_CUM[REAL_CUM.length - 1];
+function realHere() {   // the hiker walks up and back along the trail, about 10 m a second
+  const m = S.walk * 1.25 / REAL_M_PER_W, d = REAL_LEN - Math.abs(REAL_LEN - (m % (2 * REAL_LEN)));
+  let i = 1; while (i < REAL_CUM.length - 1 && REAL_CUM[i] < d) i++;
+  const a = REAL_W[i - 1], b = REAL_W[i], f = (d - REAL_CUM[i - 1]) / ((REAL_CUM[i] - REAL_CUM[i - 1]) || 1);
+  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
+}
+const tiles = new Map();
+function tile(z, x, y) {
+  const key = z + '/' + x + '/' + y; let t = tiles.get(key);
+  if (!t) { t = new Image(); t.src = 'https://' + 'abc'[(x + y) % 3] + '.tile.opentopomap.org/' + key + '.png'; tiles.set(key, t); }
+  return t.complete && t.naturalWidth ? t : null;
+}
+const band = document.createElement('canvas'); band.width = 480; band.height = 640; const bctx = band.getContext('2d');
+function drawReal(fix) {
+  const z = +opt.map, k = 2 ** (20 - z), here = realHere(), c = S.following || !S.realCenter ? here : S.realCenter;
+  const ox = 120 - c.x / k, oy = 171 - c.y / k;   // screen = world / k + offset
+  ctx.fillStyle = '#dcdcd4'; ctx.fillRect(0, 22, 240, 298);
+  const tx0 = Math.floor((0 - ox) / 256), tx1 = Math.floor((240 - ox) / 256), ty0 = Math.floor((22 - oy) / 256), ty1 = Math.floor((320 - oy) / 256);
+  // B-28: the plan holds map only in a band along the route. Draw the tiles off screen, then keep only the band.
+  bctx.setTransform(1, 0, 0, 1, 0, 0); bctx.clearRect(0, 0, 480, 640); bctx.setTransform(2, 0, 0, 2, 0, 0);
+  let missing = 0;
+  for (let tx = tx0; tx <= tx1; tx++) for (let ty = ty0; ty <= ty1; ty++) {
+    const t = tile(z, tx, ty); if (t) bctx.drawImage(t, ox + tx * 256, oy + ty * 256, 256, 256); else missing++;
+  }
+  bctx.globalCompositeOperation = 'destination-in';
+  bctx.lineCap = 'round'; bctx.lineJoin = 'round'; bctx.lineWidth = 2 * opt.band / (REAL_M_PER_W * k); bctx.strokeStyle = '#000';
+  bctx.beginPath(); REAL_W.forEach((p, i) => i ? bctx.lineTo(p.x / k + ox, p.y / k + oy) : bctx.moveTo(p.x / k + ox, p.y / k + oy)); bctx.stroke();
+  bctx.globalCompositeOperation = 'source-over';
+  ctx.drawImage(band, 0, 0, 240, 320);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  strokePath(REAL_W.map(p => ({ x: p.x / k + ox, y: p.y / k + oy })), 5.5, '#d0109a', 3, [7, 4]);   // planned route (B-50)
+  ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+  if (fix) {
+    ctx.save(); ctx.translate(here.x / k + ox, here.y / k + oy); ctx.rotate(S.heading * Math.PI / 180);
+    ctx.fillStyle = '#1f5fc8'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(8, 8); ctx.lineTo(0, 4); ctx.lineTo(-8, 8); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+  // scale bar and the level shown, top left; map credit, bottom right (required by OpenTopoMap)
+  const mPerPx = REAL_M_PER_W * k, bar = z >= 16 ? 100 : z === 15 ? 200 : 500, bw = bar / mPerPx;
+  ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.fillRect(4, 26, Math.max(bw, 60) + 10, 28);
+  ctx.fillStyle = '#1d1d1b'; ctx.fillRect(9, 47, bw, 3);
+  text(bar + ' m · ' + REAL_LEVELS[z][0], 9, 41, 10, '#1d1d1b', 'left', 700);
+  ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.fillRect(138, 284, 102, 12);
+  text('© OpenTopoMap © OSM', 236, 293, 8, '#333', 'right', 400);
+  if (missing) text(navigator.onLine === false ? 'This page needs internet for the real map' : 'Loading map…', 120, 175, 11, '#333', 'center', 600);
+}
+// The map in map coordinates (the caller translates). stops: the days to draw.
+function drawWorld(fix, stops) {
   ctx.fillStyle = '#e7ecdc'; ctx.fillRect(0, 0, 800, 800);
   ctx.strokeStyle = '#c7b69a'; ctx.lineWidth = 1;
   for (const hill of HILLS) for (const ring of hill) { ctx.beginPath(); ring.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.stroke(); }
   ctx.fillStyle = '#a9cbe0'; ctx.beginPath(); ctx.ellipse(470, 380, 40, 22, 0.4, 0, 7); ctx.fill();
-  // B-50: planned route magenta and dashed, with a thin white edge. Proposal B-56: only the active day; other days thin grey.
+  // B-50: planned route magenta and dashed, with a thin white edge. B-56: every day drawn the same; only the day-end markers show the days.
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  const n = dayCount(stops), [ha, hb] = dayBounds(stops, hiK), sideOn = dayOf(CUM[46], stops) === hiK;
-  for (let k = 0; k < n; k++) if (k !== hiK) { const [a, b] = dayBounds(stops, k); strokePath(routePath(a, b), 4.5, '#7b858c', 2); }
-  if (!sideOn) strokePath(SIDE, 4.5, '#7b858c', 2);
-  strokePath(routePath(ha, hb), 5.5, '#d0109a', 3, [7, 4]);
-  if (sideOn) strokePath(SIDE, 5.5, '#d0109a', 3, [7, 4]);
+  const n = dayCount(stops);
+  for (let k = 0; k < n; k++) { const [a, b] = dayBounds(stops, k); strokePath(routePath(a, b), 5.5, '#d0109a', 3, [7, 4]); }
+  strokePath(SIDE, 5.5, '#d0109a', 3, [7, 4]);
   ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
   for (const p of POINTS) {   // named points: one marker style, name next to it (B-27)
     const nm = shortName(p.name);
@@ -966,11 +1066,14 @@ function strokeTrack(xy, color, width, gapColor, edge) {
   ctx.setLineDash([]); ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
 }
 function drawTrack(now, fix) {
+  const cardMsg = opt.card === 'none' ? 'No SD card: cannot record' : opt.card === 'full' ? 'Card full: cannot record' : null;   // B-29
   if (!S.recording && !S.track.length) {
     text('Not recording', 120, 120, 18, C.ink, 'center', 700);
-    text('Press Right to start', 120, 146, 13, C.mute, 'center');
+    if (cardMsg) text(cardMsg, 120, 146, 13, C.warn, 'center', 600);
+    else text('Press Right to start', 120, 146, 13, C.mute, 'center');
     return;
   }
+  if (cardMsg && !S.recording) text(cardMsg, 120, 166, 12, C.warn, 'center', 600);
   // Proposal B-22: elapsed = all recording time today; moving = only while walking; no average speed here
   const rows = [
     ['Distance', fmtDist(S.dist)],
@@ -993,15 +1096,28 @@ function drawTrack(now, fix) {
   } else text('Waiting for points…', 120, by + 70, 11, C.mute, 'center');
 }
 function drawSettings() {
+  const vis = 13, first = Math.max(0, Math.min(SETTINGS.length - vis, S.settingsIdx - vis + 2));   // the list scrolls with the cursor
+  if (first > 0) text('▲', 232, 30, 8, C.mute, 'right');
+  if (first + vis < SETTINGS.length) text('▼', 232, 318, 8, C.mute, 'right');
   SETTINGS.forEach((line, i) => {
-    const y = 24 + i * 22;
+    if (i < first || i >= first + vis) return;
+    const y = 24 + (i - first) * 22;
     if (i === S.settingsIdx) { ctx.fillStyle = C.sel; ctx.fillRect(0, y, 240, 22); ctx.fillStyle = C.acc; ctx.fillRect(0, y, 3, 22); }
+    if (line.key === 'day') {   // B-56: "Day 2 of 3 › Refuge Elena": which day and where it ends
+      const sel = i === S.settingsIdx, dl = 'Day ' + (S.activeDay + 1) + ' of ' + dayCount(S.stops);
+      text(sel ? '◀ ' + dl + ' ▶' : dl, 10, y + 15, 12, sel ? C.acc : C.ink, 'left', 600);
+      text('› ' + cut(placeName(dayBounds(S.stops, S.activeDay)[1]), 15), 230, y + 15, 12, sel ? C.acc : C.mute, 'right', 600);
+      return;
+    }
     text(line.label, 10, y + 15, 12, C.ink, 'left', i === S.settingsIdx ? 600 : 400);
     let val;
-    if (line.action) val = '▸';
+    if (line.action === 'todayEnds') val = cut(placeName(dayBounds(S.stops, S.activeDay)[1]), 13) + ' ▸';   // B-56
+    else if (line.action === 'resetDays') val = sameStops(S.stops, PLAN_STOPS) ? 'as planned' : 'changed ▸';
+    else if (line.action) val = '▸';
     else if (line.key === 'touch') val = S.touch ? 'On' : 'Off';
-    else if (line.key === 'day') val = 'Day ' + (S.activeDay + 1) + ' of ' + dayCount(S.stops);
     else val = line.values[S.settings[line.key]];
+    if (line.key === 'plan' && opt.card === 'damaged') val = 'Damaged';   // B-29: cannot be chosen
+    else if (line.key === 'plan' && opt.card === 'none') val = 'No SD card';
     if (line.key === 'plan' && val.length > 14) val = val.slice(0, 13) + '…';
     if (i === S.settingsIdx && !line.action) val = '◀ ' + val + ' ▶';
     text(val, 230, y + 15, 12, i === S.settingsIdx ? C.acc : C.mute, 'right', 600);
@@ -1021,6 +1137,14 @@ function drawCompassCal(now) {
   ctx.fillStyle = C.line; ctx.fillRect(30, 250, 180, 10); ctx.fillStyle = S.calDone ? C.acc : C.warn; ctx.fillRect(30, 250, 180 * f, 10);
   text(S.calDone ? '◀ Left: back' : '◀ Left: stop (nothing saved)', 120, 300, 11, C.mute, 'center', 600);
 }
+function drawBox(edge, title, sub, action, other) {   // a question over the screen (B-32)
+  ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(0, 22, 240, 298);
+  ctx.fillStyle = '#1b2329'; ctx.fillRect(12, 104, 216, 116); ctx.strokeStyle = edge; ctx.strokeRect(12.5, 104.5, 215, 115);
+  text(title, 120, 132, 14, C.ink, 'center', 700);
+  text(sub, 120, 154, 11, C.mute, 'center');
+  text(action, 120, 180, 13, C.acc, 'center', 700);
+  text(other, 120, 202, 10, C.mute, 'center', 600);
+}
 function drawCalPrompt() {
   ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(0, 22, 240, 298);
   ctx.fillStyle = '#1b2329'; ctx.fillRect(12, 104, 216, 116); ctx.strokeStyle = C.warn; ctx.strokeRect(12.5, 104.5, 215, 115);
@@ -1035,103 +1159,50 @@ function drawUsb() {
 }
 function drawSub(now, fix) {
   if (S.sub === 'compassCal') return drawCompassCal(performance.now());
-  if (S.sub === 'days') return drawDays(now, fix);
+  if (S.sub === 'todayEnds') return drawTodayEnds();
+  if (S.sub === 'touchCal') return drawTouchCal();
   const lines = SUBSCREENS[S.sub];
   text(lines[0], 120, 70, 16, C.ink, 'center', 700);
   lines.slice(1).forEach((l, i) => text(l, 120, 110 + i * 20, 12, C.mute, 'center'));
   text('◀ Left: back', 120, 300, 11, C.mute, 'center', 600);
 }
-// ----- Days screens (proposal B-56) -----
-function drawDays(now, fix) {
-  const E = S.dayEd;
-  if (E.level === 'list') drawDayList(E);
-  else if (E.level === 'day') drawDayEdit(E);
-  else drawPicker(E, fix);
+const TC_CROSSES = [[28, 52], [212, 150], [70, 290]];
+function drawTouchCal() {   // B-34
+  const st = S.tc ? S.tc.step : 0, [cx, cy] = TC_CROSSES[Math.min(st, 2)];
+  text('Touch calibration', 120, 92, 15, C.ink, 'center', 700);
+  text('Touch the centre of the cross', 120, 116, 11, C.mute, 'center');
+  text('(a fingernail is most precise)  ' + (st + 1) + ' of 3', 120, 132, 10, C.mute, 'center');
+  text(S.tc && S.tc.forced ? 'Any button: skip for now' : '◀ Left: back', 120, 250, 11, C.mute, 'center', 600);
+  ctx.strokeStyle = C.acc; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx - 12, cy); ctx.lineTo(cx + 12, cy); ctx.moveTo(cx, cy - 12); ctx.lineTo(cx, cy + 12); ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, 6, 0, 7); ctx.stroke();
 }
+// ----- Today ends at (B-56) -----
 function helpLines(a, b) {
   ctx.fillStyle = '#05080a'; ctx.fillRect(0, b ? 294 : 302, 240, b ? 26 : 18);
   text(a, 120, b ? 305 : 315, 9.5, C.mute, 'center', 600); if (b) text(b, 120, 316, 9.5, C.mute, 'center', 600);
 }
 function selRow(y, h) { ctx.fillStyle = C.sel; ctx.fillRect(0, y, 240, h); ctx.fillStyle = C.acc; ctx.fillRect(0, y, 3, h); }
-function drawDayList(E) {
-  const n = dayCount(S.stops), changed = !sameStops(S.stops, PLAN_STOPS);
-  text('Days', 10, 40, 14, C.ink, 'left', 700);
-  text(changed ? 'changed on the device' : 'as planned', 230, 40, 10, changed ? C.warn : C.mute, 'right', 600);
-  const rowH = 40, top = 48, vis = 6, first = Math.max(0, Math.min(n + 1 - vis, E.idx - 2));
-  for (let r = first; r < Math.min(n + 1, first + vis); r++) {
-    const y = top + (r - first) * rowH, on = r === E.idx;
+function drawTodayEnds() {
+  const items = todayEndsList(), E = S.te, here = hereD();
+  E.idx = Math.min(E.idx, items.length - 1);
+  text('Day ' + (S.activeDay + 1) + ' ends at', 10, 40, 14, C.ink, 'left', 700);
+  text(sameStops(S.stops, PLAN_STOPS) ? 'as planned' : 'changed on the device', 230, 40, 10, sameStops(S.stops, PLAN_STOPS) ? C.mute : C.warn, 'right', 600);
+  const rowH = 40, top = 48, vis = 6, first = Math.max(0, Math.min(items.length - vis, E.idx - 2));
+  for (let r = first; r < Math.min(items.length, first + vis); r++) {
+    const it = items[r], y = top + (r - first) * rowH, on = r === E.idx;
     if (on) selRow(y, rowH - 2);
-    if (r === n) { text('Reset days to plan', 10, y + 24, 12, changed ? C.ink : C.grey, 'left', on ? 600 : 400); continue; }
-    const [a, b] = dayBounds(S.stops, r);
-    text('Day ' + (r + 1) + (r === S.activeDay ? ' •' : ''), 10, y + 16, 12, C.ink, 'left', 700);
-    text(fmtLen(b - a) + (opt.heights ? '  ' + climbText(a, b) : ''), 230, y + 16, 11, on ? C.acc : C.mute, 'right', 600);
-    text(cut(placeName(a) + ' → ' + placeName(b), 38), 10, y + 32, 10.5, C.mute, 'left');
+    if (it.here) {
+      text('End here', 10, y + 16, 12, it.ok ? C.ink : C.grey, 'left', 700);
+      text(it.ok ? 'at your position' : hasFix(performance.now()) ? 'too close to the day start' : 'no GPS fix', 10, y + 32, 10.5, C.mute, 'left');
+      continue;
+    }
+    text(cut(it.name, 22), 10, y + 16, 12, C.ink, 'left', 700);
+    text(fmtLen(it.d - here), 230, y + 16, 11, on ? C.acc : C.mute, 'right', 600);
+    const marks = [it.current ? '• today\'s end now' : '', it.planned ? 'planned Day ' + it.planned + ' end' : ''].filter(Boolean).join(' · ');
+    if (marks) text(marks, 10, y + 32, 10, it.current ? C.acc : C.mute, 'left', 600);
+    if (opt.heights) text('↑' + fmtAlt(climb(here, it.d).up), 230, y + 32, 10.5, C.mute, 'right', 600);
   }
-  helpLines('▲▼ choose · ▶ open · ◀ back · • active day');
-}
-function drawDayEdit(E) {
-  const n = dayCount(E.draft), [a, b] = dayBounds(E.draft, E.k), dirty = !sameStops(E.draft, S.stops);
-  text('Day ' + (E.k + 1) + ' of ' + n, 10, 40, 14, C.ink, 'left', 700);
-  if (dirty) text('not saved', 230, 40, 10, C.warn, 'right', 600);
-  [['Start', a, E.k === 0], ['End', b, false]].forEach(([lab, d, fixed], i) => {
-    const y = 46 + i * 36, on = E.line === i;
-    if (on) selRow(y, 34);
-    text(lab.toUpperCase() + (fixed ? ' · fixed: the route start' : ''), 10, y + 13, 9, C.mute, 'left', 600);
-    text(cut(placeName(d), 25), 10, y + 29, 13, fixed ? C.grey : C.ink, 'left', 600);
-    text('at ' + fmtLen(d), 230, y + 29, 10, C.mute, 'right');
-    if (on && !fixed) text('▶ change', 230, y + 13, 9, C.acc, 'right', 700);
-  });
-  text('Distance', 10, 136, 11, C.mute, 'left', 600); text(fmtLen(b - a), 230, 136, 14, C.ink, 'right', 700);
-  text('Height', 10, 156, 11, C.mute, 'left', 600);
-  text(opt.heights ? climbText(a, b) : 'not in the route file', 230, 156, opt.heights ? 13 : 11, opt.heights ? C.ink : C.grey, 'right', 600);
-  const on = E.line === 2; if (on) selRow(164, 24);
-  text('Save', 10, 180, 12, dirty ? C.acc : C.grey, 'left', 700);
-  if (!dirty) text('no changes', 230, 180, 10, C.grey, 'right');
-  const n0 = dayCount(S.stops);
-  const days = k => k + (k === 1 ? ' day' : ' days');
-  if (n !== n0) text('Saving: ' + days(n0) + ' → ' + days(n), 120, 203, 10, C.warn, 'center', 600);
-  drawOverview(0, 208, 240, 86, E.draft, E.k);
-  helpLines('▲▼ choose · ▶ change / save · ◀ back');
-}
-function drawPicker(E, fix) {
-  const res = applyPick(E), [a, b] = dayBounds(res.stops, res.k), m = E.pick.m;
-  const n0 = dayCount(E.draft), n1 = dayCount(res.stops);
-  text('Day ' + (E.k + 1) + ' · choose the ' + E.pick.which, 10, 36, 10, C.mute, 'left', 600);
-  text(cut(placeName(m, true), 28), 10, 54, 14, C.ink, 'left', 700);
-  text('Day ' + (res.k + 1) + ': ' + fmtLen(b - a) + (opt.heights ? '  ' + climbText(a, b) : ''), 10, 69, 11, C.acc, 'left', 600);
-  drawOverview(0, 74, 240, 122, res.stops, res.k, m);
-  if (n1 > n0) text('Adds Day ' + n1, 234, 88, 10, C.warn, 'right', 600);
-  else if (n1 < n0) text('Removes ' + (n0 - n1) + (n0 - n1 > 1 ? ' days' : ' day'), 234, 88, 10, C.warn, 'right', 600);
-  // a piece of the map, at the normal map scale, around the marker
-  const p = routeAt(Math.min(m, RLEN - 1e-6));
-  ctx.save(); ctx.beginPath(); ctx.rect(0, 198, 240, 96); ctx.clip();
-  ctx.fillStyle = '#3a3f44'; ctx.fillRect(0, 198, 240, 96);
-  ctx.translate(120 - p.x, 246 - p.y); drawWorld(fix, res.stops, res.k);
-  ctx.restore();
-  ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(120, 246, 9, 0, 7); ctx.stroke();
-  ctx.strokeStyle = '#111'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(120, 246, 9, 0, 7); ctx.stroke();
-  ctx.fillStyle = 'rgba(15,20,24,.8)'; ctx.fillRect(0, 198, 90, 14); text('Map at the marker', 4, 209, 9, C.ink, 'left', 600);
-  helpLines('◀ ▶ move (hold: faster) · ▲ ▼ next place', 'Select: OK · hold Select 1–3 s: cancel');
-}
-// The whole route as a line, without the map (fits on the screen): the chosen day magenta, day stops numbered
-function drawOverview(rx, ry, rw, rh, stops, hiK, marker) {
-  ctx.fillStyle = '#0a0e11'; ctx.fillRect(rx, ry, rw, rh);
-  const sc = Math.min((rw - 20) / (OV.x1 - OV.x0), (rh - 16) / (OV.y1 - OV.y0));
-  const ox = rx + (rw - (OV.x1 - OV.x0) * sc) / 2 - OV.x0 * sc, oy = ry + (rh - (OV.y1 - OV.y0) * sc) / 2 - OV.y0 * sc;
-  const P = p => [ox + p.x * sc, oy + p.y * sc];
-  const line = (pts, color, w, dash) => { ctx.beginPath(); pts.forEach((p, i) => { const [X, Y] = P(p); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }); ctx.strokeStyle = color; ctx.lineWidth = w; ctx.setLineDash(dash || []); ctx.stroke(); ctx.setLineDash([]); };
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  line(ROUTE, '#56606a', 2); line(SIDE, '#56606a', 1.5, [3, 3]);
-  const [a, b] = dayBounds(stops, hiK); line(routePath(a, b), '#e0179f', 3.5);
-  ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
-  POINTS.forEach(p => { if (p.d === undefined) return; const [X, Y] = P(p); ctx.fillStyle = '#c9d1d6'; ctx.fillRect(X - 1.5, Y - 1.5, 3, 3); });
-  stops.forEach((sd, i) => { const [X, Y] = P(routeAt(sd)); ctx.fillStyle = '#fff'; ctx.fillRect(X - 3, Y - 3, 6, 6); text(String(i + 1), X + 5, Y - 3, 9, C.ink, 'left', 700); });
-  const [sx, sy] = P(ROUTE[0]); text('Start', sx - 4, sy + 11, 8, C.mute, 'left', 600);
-  if (hasFix(performance.now())) { const [X, Y] = P(S.pos); ctx.fillStyle = '#3d8bff'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(X, Y, 3, 0, 7); ctx.fill(); ctx.stroke(); }
-  if (marker !== undefined) {
-    const [X, Y] = P(routeAt(Math.min(marker, RLEN - 1e-6)));
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(X, Y, 6, 0, 7); ctx.stroke();
-  }
+  helpLines('▲▼ choose · ▶ or Select: end the day here · ◀ back');
 }
 function drawHint(now) {
   const h = S.hint, held = now - h.start + CONFIG.hintMs;

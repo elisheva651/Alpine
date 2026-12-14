@@ -26,7 +26,7 @@ The product has two parts:
 1. **Battery life comes first.** The device is used where it cannot be recharged. It sleeps whenever it is not being looked at, and every feature is judged by what it costs in power. Longer is always better; the targets are in [section 9](#9-power).
 2. **Preparation happens at home, not on the trail.** Anything that needs typing, internet or a large screen is done in the plan tool. On the trail the device only displays and records.
 3. **Easy for a non-technical user.** No installing software, no running scripts, no entering coordinates by hand.
-4. **No wireless.** The device has no WiFi or Bluetooth. Files move over USB or by removing the SD card.
+4. **No wireless, fully offline.** The device has no WiFi or Bluetooth and never needs internet or a phone signal. Everything it shows (map, route, points) is stored on its SD card, and its position comes from satellites, which work anywhere. Files move over USB or by removing the SD card.
 
 ## 2. Screens and navigation
 
@@ -68,6 +68,12 @@ Touch is a convenience on top of the buttons. The touch layer is pressure-sensit
 - Touching the screen does not wake the device from sleep; only a button does. This prevents accidental wake-ups in a backpack.
 
 **V1.** Touching the speed on the dashboard switches it between current and average, the same as Right (see [section 3](#3-dashboard)).
+
+**V1. Touch calibration.** The touch layer reports raw numbers that differ a little from screen to screen, so the device learns once how they match the screen: the user touches 3 crosses shown one after the other (a fingernail is most precise). The result is kept in the device itself, like the settings.
+
+- It is asked for at power-on until it has been done once, before the compass calibration prompt.
+- Any button skips it, because a faulty touch layer must not lock the user out. The device then uses built-in default values, measured on the screen on hand when the firmware is written, and asks again at the next power-on.
+- It is not repeated on a schedule: a resistive touch layer stays stable for the life of the device. A settings line, "Touch calibration", repeats it when taps land in the wrong place, for example after the screen is replaced, after a hard knock, or after years of use. Whether cold shifts it enough to matter is to be checked in winter testing.
 
 **Open.** What other touch gestures do on each screen. Zooming the map in and out is a candidate use for touch.
 
@@ -182,18 +188,31 @@ At the first good GPS fix after waking, the altitude goes straight to the correc
 
 - The map of the hike area, already positioned on Earth, so the device needs no alignment by the user. The map is the one the plan tool fetches, screenshots the user took of a map app, or both (see [section 6](#6-the-plan-tool)). Where a screenshot covers an area, it is shown instead of the fetched map; the fetched map fills the rest.
 - The planned route, as one continuous line from the start of the hike to its end. A variant or a side trip (a summit detour, a bad-weather alternative) is a separate side line.
-- Days. A plan is organised by days (Day 1, Day 2, …), the same way as in the plan tool. A day is a stretch of the route with its own start and end: the plan stores the route once, and the place on it where each day starts and ends. A day usually starts where the one before ended, but it can start further on; the stretch between is not walked (a bus, a cable car) and is not part of any day. Day 1 does not have to start at the beginning of the route, nor the last day end at its end. Moving a start or an end changes the days without changing the route. A one-day hike is a plan with one day. Screenshots and the fetched map belong to the whole plan, not to a day. The user can change the days on the trail (see below). How the device draws the current and other days is Open (question 9).
+- Days. A plan is organised by days (Day 1, Day 2, …), the same way as in the plan tool. A day is a stretch of the route with its own start and end: the plan stores the route once, and the place on it where each day starts and ends. Each day starts where the one before ended, so the days follow each other along the route without gaps. The device is for hiking: a day is walked, or at most cycled, and the device treats both the same. Stretches between days by car, bus, train or cable car are Future (section 11). Day 1 does not have to start at the beginning of the route, nor the last day end at its end, because a route file or a screenshot rarely starts exactly where the hike starts; the route outside the days is drawn like the rest of the route. Moving a start or an end changes the days without changing the route. A one-day hike is a plan with one day. Screenshots and the fetched map belong to the whole plan, not to a day. The user can change the days on the trail (see below). On the map all days are drawn the same (see [Map screen](#map-screen)).
 - Named points, such as a hut, a spring, a pass or a junction to watch for. They come from the route file loaded into the plan tool; nothing is typed on the device. A plan holds up to about 50 points (to be confirmed when the plan format is defined).
 
 Several plans can be stored on the card. The user chooses the active plan on the device.
+
+### Choosing the day
+
+**V1.** The user chooses which day of the plan is the active day ("today") by hand, in the settings. The device does not guess it from the position or the date, and does not ask in the morning; the choice is made quick instead.
+
+- "Day" is the first line of the settings screen, and the settings screen always opens on it, so no scrolling is needed. From the dashboard it takes three presses of Select to reach it.
+- Left and Right change the day at once, one press per day, with no confirmation and no extra screen. The value stops at Day 1 and at the last day; it does not wrap around.
+- The line shows where the day ends, not only its number, for example "Day 2 of 4 › Refuge Elena": the name of the named point where the day ends, "Route end", or the distance along the route when the end is not at a named point. The user can see the right day is chosen without opening anything.
+- The map screen shows the active day in a corner ("Day 2 of 4"), so a day not changed in the morning is noticed on the map.
+- The active day is kept through sleep and power-off. Choosing another plan starts at Day 1. A plan with one day shows "Day 1 of 1" and cannot be changed.
+- The active day is the day "Today ends at" changes (below), and the day the map shows as the current one.
+
+**Future.** Touching the day label on the map to step to the next day. Not in V1 because touch can be off, and a touch in the wrong place could change the day unnoticed.
 
 ### Changing the days on the trail
 
 **V1.** The user can end a day earlier or later than planned, on the device, without the plan tool.
 
-- A settings line, "Today ends at", shows where the current day ends.
+- A settings line, "Today ends at", right below the "Day" line, shows where the active day ends.
 - Selecting it opens a list of the places ahead on the route: the named points and the planned day ends, in route order. Each shows the distance along the route from the current position and, when the route carries heights, the height gain. The planned end is marked. The last entry, "End here", ends the day at the current position.
-- Choosing a place moves today's end there, and the next day starts from it. Ending a day earlier than planned can add a new last day, which ends where the last planned day ended. Ending it past the next day's end removes that day, and the later days are renumbered. What happens to a not-walked stretch (a planned bus) when a day ends earlier or later is Open (question 9).
+- Choosing a place moves today's end there, and the next day starts from it. Ending a day earlier than planned can add a new last day, which ends where the last planned day ended. Ending it past the next day's end removes that day, and the later days are renumbered.
 - The plan on the card is not changed. The device keeps the changed days alongside it, through sleep and power-off, and a "Reset days to plan" line brings back the days as planned.
 
 ### Map screen
@@ -201,6 +220,7 @@ Several plans can be stored on the card. The user chooses the active plan on the
 **V1.**
 
 - Shows the map of the active plan with the planned route drawn on it, as a magenta dashed line. Magenta is almost never used on hiking maps, so the route stays distinct also on a screenshot whose trails are already red, blue or green.
+- Draws every day of the plan the same way, magenta and dashed: the active day is not highlighted, so the whole route stays equally clear, including past the end of today. A small marker labelled "Day 1 end", "Day 2 end", … shows where each day ends. Which day is active is shown by the day label (below).
 - Shows the plan's named points, each as a marker with its name next to it. All points use the same marker. A name longer than about 12 letters is cut short.
 - Shows the track walked today (the same one as on the track screen, see [section 7](#7-track-recording)) as a black solid line, so the user sees where they left the planned route and can find the way back along their own track. A stretch walked without a GPS fix is a grey dashed line. The track stays on the map after recording stops, until a new day's file is started.
 - Every line the device draws, the position marker and the heading arrow have a thin white edge, so they stand out on any map background, light or dark.
@@ -209,10 +229,16 @@ Several plans can be stored on the card. The user chooses the active plan on the
 - The map follows the current position.
 - The direction buttons pan the map. Panning stops the following, and the map stays where the user left it, so they can look at something for as long as they want.
 - Holding Select for 1 to 3 seconds and releasing it re-centres the map on the current position and turns following back on. The map does not return by itself.
+- Shows the active day in a corner, for example "Day 2 of 4" (see [Choosing the day](#choosing-the-day)).
 - If the current position is outside the plan's map, the screen says so and shows in which direction the map lies.
+- With no SD card, no plan or a damaged plan, the screen says so (see [section 7](#sd-card-missing-full-or-damaged)).
 - If there is no GPS fix, the map can still be viewed and panned. The marker and age line follow the rules in [section 3](#3-dashboard).
 
-**Open.** Zoom levels.
+**V1. Map detail.** The map is shown in close-up detail: one screen shows about 0.4 × 0.5 km of ground, about 2 m per screen pixel, comparable to a 1:10,000 map (OpenStreetMap zoom level 16 at Alpine latitudes). Chosen by trying three levels on a real map in the screen simulator; it showed trails, bends, huts and lakes most clearly. The plan's map is prepared at this detail. A plan stays small for the SD card: about 30 MB for a 20 km route with 1 km of map on each side, about 150 MB for a 100 km trek (estimates).
+
+**V1. Map area.** The plan holds map only in a band along the route (side lines included), not a whole rectangle. The user chooses the width in the plan tool, per plan: 0.5, 1 or 3 km on each side of the route, default 1 km. 1 km covers the usual detours, side trips and nearby huts; 3 km is for remote treks where a descent into the next valley may be needed. Screenshots extend the map wherever they reach beyond the band. Outside the map the device still shows the position, the route and the track, and says in which direction the map lies (see the map screen, below). A screenshot made at less detail is enlarged to fit, and looks less sharp than the fetched map.
+
+**Open.** Zoom levels: whether the user can also zoom out to see further ahead (C-37). In close-up one screen shows only about 5 to 10 minutes of walking.
 
 ## 6. The plan tool
 
@@ -221,7 +247,7 @@ Several plans can be stored on the card. The user chooses the active plan on the
 1. The user opens the tool, on a computer or a phone. Nothing has to be installed.
 2. The user loads a route as a GPX file exported from any route-planning site, or draws the route on a map in the tool. Named points saved in the file (huts, water, junctions) and every route line in it are taken into the plan.
 3. Optionally, the user adds screenshots of a map app they trust (see below).
-4. The user presses one button to export. The tool fetches the map for the area around the route and writes the plan folder.
+4. The user chooses how wide a band of map to take around the route (0.5, 1 or 3 km on each side, default 1 km; see [section 5](#5-plans-and-the-map-screen)) and presses one button to export. The tool fetches the map for that band, in close-up detail, and writes the plan folder.
 5. The user copies the plan folder to the device's SD card.
 
 **V1. Screenshots as the map.** Besides the map the tool fetches, the user can add screenshots of any map app or site, so the device shows the map they are used to (trail colours, huts, signposts). A plan can have several screenshots, for example one after another along a long route.
@@ -259,13 +285,13 @@ Several plans can be stored on the card. The user chooses the active plan on the
 - The screenshot itself is never changed by the comparison; only where it sits.
 - Tested so far only on generated test pictures, not on real screenshots: placements 10 to 290 m off were brought back to within about 2 to 6 m, a screenshot of a different area got no suggestion, and a correct placement was left alone. To be confirmed on real screenshots, which carry the app's labels, buttons and drawn lines.
 
-**V1. Days in the tool.** The user marks on the route where each day starts and where it ends, day by day; a day can start where the one before ended (one tap) or further on, and the stretch between is shown as not walked. Without a route file the user marks the route in the tool (how is C-36), and while tapping its points can make any point the start or the end of a day, so the route and the days are marked in one pass. A day can also be added from the list of days, the first day included: for the first day the user taps where it starts and then its way; a later day starts where the last one ended, or at another place the user taps (the stretch to it is not walked), and the user then marks its way; where route is left after the last day, the user taps the new day's start and end on it instead. The tool shows the days as Day 1, Day 2, … with the stretch of route each one covers, and the not-walked stretches between them; a start or an end can be moved later. A route file with several lines gives one day per line. Screenshots are not attached to a day: they are the map of the whole plan, whichever days they cover.
+**V1. Days in the tool.** The user marks on the route where each day starts and where it ends, day by day; each day starts where the one before ended (stretches by car, bus, train or cable car between days are Future). Without a route file the user marks the route in the tool (how is C-36), and while tapping its points can make any point the start or the end of a day, so the route and the days are marked in one pass. A day can also be added from the list of days, the first day included: for the first day the user taps where it starts and then its way; a later day starts where the last one ended, and the user then marks its way, or taps its end on the route when route is left after the last day. The tool shows the days as Day 1, Day 2, … with the stretch of route each one covers; a start or an end can be moved later. A route file with several lines gives one day per line. Screenshots are not attached to a day: they are the map of the whole plan, whichever days they cover.
 
 A working prototype of this section is [design/plan-tool-simulator.html](design/plan-tool-simulator.html). Where it and this file differ, this file wins.
 
 In V1 a plan reaches the device through a computer, with the device plugged in by USB (see [section 10](#10-file-transfer)), or by putting the SD card in a card reader. A plan made on a phone therefore needs a computer or a card reader to reach the device; a direct connection between phone and device is Future.
 
-**Open.** The exact form of the tool, the map source it uses, and the plan folder format. These are defined later. How the device shows the days of a plan (open question 9).
+**Open.** The exact form of the tool, the map source it uses, and the plan folder format. These are defined later.
 
 ## 7. Track recording
 
@@ -296,12 +322,23 @@ In V1 a plan reaches the device through a computer, with the device plugged in b
 - A full day at one point per second is about 36,000 points, more than the device can hold in memory. For drawing, the device keeps a thinned copy of the day's track (fewer points on straight stretches). The file on the card keeps every point.
 - The recorded file stays valid if the device loses power or the battery runs out during recording.
 
+### SD card missing, full or damaged
+
+**V1.** The device always starts and works without the SD card: the settings and the compass calibration are kept in the device itself. The dashboard (position, heading, altitude, pressure, temperature, speed) works normally.
+
+- **No card, or no plan on it.** The map screen says "No SD card" or "No plan on the card". The other screens work normally.
+- **No recording without a card.** The track screen says "No SD card: cannot record", and Right does not start a recording. So a missing card is seen before the hike, on the track screen. There is no backup store inside the device (Future, section 11).
+- **Card removed or failing while recording.** Recording stops and the screen says "SD card removed: recording stopped". The track is written to the card in small pieces every few seconds, so what was recorded up to then is kept and at most the last few seconds are lost. When a card is back, the user starts recording again with Right; on the same local date it continues the day's file (see above).
+- **Card full.** Recording stops and the screen says "Card full: recording stopped". With a 64 GB card this is practically impossible: a day's track is under 1 MB.
+- **Damaged plan.** In the settings, a plan the device cannot read is shown as "damaged" and cannot be chosen. If the active plan is damaged, the map screen says "Plan can't be read: prepare it again in the plan tool". The other screens work normally.
+
 ## 8. Settings
 
 **V1.** The following settings are available and are kept across power cycles. They are stored in the device itself, not on the SD card, so they survive a missing or replaced card:
 
 | Setting | Values |
 |---------|--------|
+| Day | Day 1 to the last day of the active plan. The first line; the settings screen opens on it (see [section 5](#choosing-the-day)). |
 | Backlight brightness | Adjustable |
 | Screen timeout (time until the screen dims; it turns off 10 s later) | 15 s / 30 s / 60 s / never |
 | Deep sleep after (time with no button press until deep sleep, when not recording) | 2 min / 5 min / 15 min. Default 5 min. |
@@ -390,7 +427,7 @@ Battery life is measured on the prototype. If recording lasts less than about 40
 
 - The device has one USB port (micro-USB). It is used for both charging and file transfer.
 - The battery is charged over USB.
-- The device can be used while it charges.
+- The device can be used while it charges from a wall charger or a power bank: all screens, sleep and recording work as usual, so it can be charged from a power bank on the trail while recording. Only a computer takes the device into file transfer (see [section 10](#10-file-transfer)).
 - While USB is plugged in, the battery level cannot be measured. The device shows that it is on USB power instead of a battery level.
 
 **Open.** Showing the charging state (charging or full) on screen. It depends on a hardware question in [HW.md](HW.md).
@@ -400,8 +437,24 @@ Battery life is measured on the prototype. If recording lasts less than about 40
 **V1.**
 
 - When the device is plugged into a computer over USB, the SD card appears on the computer as a USB drive. Plans are copied on and recorded tracks are copied off.
-- While plugged in, the device shows a "USB connected" screen.
+- Any SD card works as it comes from the shop, small or large (the device reads both card formats, FAT32 and exFAT). The user never formats a card.
+- **Computer or charger.** The device tells a computer from a charger by itself, with nothing to press. A computer "talks" to the device over the cable's data wires within about a second of being plugged in (the USB handshake); a wall charger or a power bank only gives power. Power with a handshake: a computer, and the card goes to it. Power without a handshake: a charger, and the device works normally while charging. A computer that is asleep or switched off gives no handshake, so the device only charges until it wakes. A charge-only cable (one without data wires) cannot carry the handshake, so the drive does not appear; a normal data cable is needed. To be confirmed on the board.
+- While a computer has the card, the device shows a "USB connected" screen.
+- **A computer plugged in while recording.** The recording wins: the device and the computer cannot use the card at the same time, and a recording never stops without the user choosing it. The device keeps recording, charges, and shows "Computer connected. Recording continues. Up = pause and connect".
+  - Up pauses the recording, saves everything so far, and the drive appears on the computer.
+  - Any other button closes the message and recording continues; the computer then only charges the device. Stopping the recording on the track screen later also makes the drive appear.
+  - A press on a dimmed or dark screen only wakes it and does nothing else (section 9), so Up pressed by accident in a pack cannot pause the recording. Up acts only while the message is on a lit screen.
+  - When the computer is unplugged after such a pause, the device asks "Resume recording? Right = resume"; any other button leaves it paused. Resuming continues the day's file as a new part, and the figures continue (section 7). A recording the user stopped on the track screen is not offered for resuming.
 - When unplugged, the device returns to normal operation.
+
+### Firmware update
+
+**V1.** The user can install new firmware without tools and without installing anything, for example the renewed World Magnetic Model expected in December 2029 (section 3), or a fix.
+
+- A settings line, "Firmware update", asks for confirmation and restarts the device in update mode. The device then appears on the computer as a USB drive named RPI-RP2. The user drags the new firmware file (a .uf2 file) onto it; the device installs it and restarts by itself.
+- **Backup: a pinhole.** If a broken update stops the device from starting, the settings line cannot be reached. A small hole in the case lets the user press the Pico's own update button (BOOTSEL) with a paperclip while plugging in the cable, which gives the same RPI-RP2 drive. The update mode is built into the Pico's chip and cannot be erased, so the device cannot be left unusable by a bad update.
+- Settings and the compass calibration are kept through an update: the firmware keeps them in a part of the memory that an update does not overwrite. To be confirmed when the firmware is written.
+- Nothing on the SD card is touched by an update.
 
 ## 11. Future features
 
@@ -415,6 +468,8 @@ Battery life is measured on the prototype. If recording lasts less than about 40
 | Coordinate format setting | Showing the position in degrees, minutes and seconds, or in a national map grid (for example the Swiss grid), to match paper maps |
 | Time zone from the plan | The plan tool writes the time zone of the hike area into the plan, and the device uses it instead of the setting while that plan is active |
 | Fit suggestion by a trained recognition model | A ready-made model that finds matching places between two different-looking maps, so the tool could place a screenshot from a rougher start, or with no start at all. It is a large download and slow on a phone. The V1 fit suggestion (section 6) compares lines and needs a rough placement first. |
+| Travel stretches between days | A stretch of the plan covered by car, bus, train or cable car, between two days or inside one, shown differently from the route and not counted as walked. In V1 the days follow each other without gaps and are walked or cycled. |
+| Recording without the SD card | A small backup store inside the device (the Pico's own memory, about 1 to 2 days of track in a compact form) used when the card is missing or fails; the track is moved to the card as a normal day file when a card is back. |
 | Aligning a map on the device | Marking "I am here" on a map picture in the field, as a fallback when a plan was not prepared in the tool |
 
 ## Open questions
@@ -422,11 +477,11 @@ Battery life is measured on the prototype. If recording lasts less than about 40
 | # | Question | Affects |
 |---|----------|---------|
 | 1 | Is manual entry of a known altitude wanted, in addition to the automatic GPS correction? | Section 4 |
-| 2 | Is drawing the planned route line on the map part of V1 (as written), or only the map and position? | Section 5 |
+| 2 | Closed (REVIEW.md B-23, B-50): the planned route is drawn on the map in V1, magenta and dashed. See section 5. | Section 5 |
 | 3 | Does the map need zoom levels? | Sections 5, 6 |
 | 4 | Form of the plan tool: a web page hosted online, or a page stored on the device's SD card. It must work on a phone screen (REVIEW.md B-48). | Section 6 |
 | 5 | Which map source the plan tool uses, and its usage rules | Section 6 |
 | 6 | Plan folder format | Sections 5, 6 |
-| 7 | Is the charging state (charging or full) shown on screen? | Section 9 |
+| 7 | Is the charging state (charging or full) shown on screen? (REVIEW.md B-57) | Section 9 |
 | 8 | What each touch gesture does on each screen (candidate: zooming the map). Decided so far: touching the speed on the dashboard (section 3). | Sections 2, 5 |
-| 9 | How does the device show the days of a plan: which day is shown and how the other days' route appears (REVIEW.md B-56)? Decided so far: a day is a stretch of one continuous route with its own start and end, with possible not-walked stretches between days; screenshots belong to the plan, not to a day; the user can move today's end on the device (section 5). Also open: what moving today's end does to a not-walked stretch. | Sections 5, 6 |
+| 9 | Closed (REVIEW.md B-56): how the device shows the days of a plan. See section 5. | Sections 5, 6 |
